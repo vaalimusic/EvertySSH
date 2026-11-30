@@ -13,7 +13,7 @@ use winit::window::CursorIcon;
 
 use crate::config::{
     hash_password, verify_password, AppLanguage, AuthConfig, ExportBundle, HostConfig,
-    HostsDocument,
+    HostsDocument, JumpHostConfig,
 };
 use crate::db::{CommandRecord, HistoryDb, SessionRecord, SnippetRecord};
 use crate::i18n::tr;
@@ -1010,6 +1010,9 @@ pub enum HoverTarget {
     ModalBrowseKey,
     ModalGenerateKey,
     ModalTogglePassword,
+    ModalToggleJumpHost,
+    ModalJumpHostPrev,
+    ModalJumpHostNext,
     ModalSave,
     ModalConnect,
     ModalClose,
@@ -1065,6 +1068,7 @@ pub enum HoverTarget {
     SettingsAboutLinkEmail,
     SettingsAboutLinkTelegram,
     SettingsAboutLinkGithub,
+    SettingsAboutLinkBoosty,
     SettingsCheckUpdate,
     SettingsDownloadUpdate,
     SettingsSavePassword,
@@ -1115,7 +1119,10 @@ pub struct AddHostModal {
     pub password: TextInput,
     pub show_password: bool,
     pub badge_color: String,
-    pub active_field: usize, // 0=Name, 1=Host, 2=Port, 3=User, 4=Group, 5=Key/Pass
+    pub active_field: usize, // 0=Name, 1=Host, 2=Port, 3=User, 4=Group, 5=Key/Pass, 6=JumpCustom
+    pub use_jump_host: bool,
+    pub jump_host_id: Option<String>,
+    pub jump_custom_addr: TextInput,
     pub error_msg: Option<String>,
 }
 
@@ -1136,6 +1143,9 @@ impl Default for AddHostModal {
             show_password: false,
             badge_color: "#2dd4bf".to_string(),
             active_field: 0,
+            use_jump_host: false,
+            jump_host_id: None,
+            jump_custom_addr: TextInput::default(),
             error_msg: None,
         }
     }
@@ -1411,7 +1421,7 @@ impl AppState {
 
         let cols = ((eff_term_w - 24.0) / self.terminal_char_width)
             .floor()
-            .max(20.0) as usize;
+            .max(40.0) as usize;
         // Available vertical height inside terminal viewport:
         // Subtract toolbar (30.0) and top+bottom padding (6.0 + 6.0 = 12.0) -> 42.0.
         // This ensures the PTY row count exactly matches the visible lines in UI,
@@ -1425,12 +1435,7 @@ impl AppState {
             for tab in &mut self.tabs {
                 tab.terminal.resize(cols, rows);
                 if let Some(handle) = &tab.handle {
-                    let handle_clone = handle.resize_tx.clone();
-                    let c = cols as u32;
-                    let r = rows as u32;
-                    self.tokio_handle.spawn(async move {
-                        let _ = handle_clone.send((c, r)).await;
-                    });
+                    let _ = handle.resize_tx.send((cols as u32, rows as u32));
                 }
             }
         }
@@ -1667,6 +1672,7 @@ impl AppState {
                     else {
                         match settings.active_tab {
                             SettingsTab::About => {
+                                let author_y = modal_y + 158.0;
                                 let c1_x = modal_x + 24.0;
                                 let c2_x = modal_x + 316.0;
                                 let c_w = 276.0;
@@ -1674,7 +1680,14 @@ impl AppState {
                                 let r2_y = modal_y + 308.0;
                                 let c_h = 54.0;
 
-                                if y >= r1_y && y <= r1_y + c_h {
+                                if x >= modal_x + modal_w - 190.0
+                                    && x <= modal_x + modal_w - 24.0
+                                    && y >= author_y + 12.0
+                                    && y <= author_y + 44.0
+                                {
+                                    new_hover = HoverTarget::SettingsAboutLinkBoosty;
+                                    cursor = CursorIcon::Pointer;
+                                } else if y >= r1_y && y <= r1_y + c_h {
                                     if x >= c1_x && x <= c1_x + c_w {
                                         new_hover = HoverTarget::SettingsAboutLinkDesk;
                                         cursor = CursorIcon::Pointer;
@@ -1684,10 +1697,10 @@ impl AppState {
                                     }
                                 } else if y >= r2_y && y <= r2_y + c_h {
                                     if x >= c1_x && x <= c1_x + c_w {
-                                        new_hover = HoverTarget::SettingsAboutLinkEmail;
+                                        new_hover = HoverTarget::SettingsAboutLinkGithub;
                                         cursor = CursorIcon::Pointer;
                                     } else if x >= c2_x && x <= c2_x + c_w {
-                                        new_hover = HoverTarget::SettingsAboutLinkGithub;
+                                        new_hover = HoverTarget::SettingsAboutLinkBoosty;
                                         cursor = CursorIcon::Pointer;
                                     }
                                 } else {
@@ -2088,7 +2101,7 @@ impl AppState {
         // 1. Modal Add Host
         if self.add_host_modal.is_open {
             let modal_w = 540.0f64.min(w - 40.0);
-            let modal_h = 480.0f64.min(h - 40.0);
+            let modal_h = 540.0f64.min(h - 40.0);
             let modal_x = (w - modal_w) / 2.0;
             let modal_y = (h - modal_h) / 2.0;
 
@@ -2182,6 +2195,50 @@ impl AppState {
                                 new_hover = HoverTarget::ModalField(5);
                                 cursor = CursorIcon::Text;
                             }
+                        }
+                    }
+
+                    // Jump Host row
+                    f_y += 38.0;
+                    if x >= modal_x + 160.0 && x <= modal_x + 260.0 && y >= f_y && y <= f_y + 28.0 {
+                        new_hover = HoverTarget::ModalToggleJumpHost;
+                        cursor = CursorIcon::Pointer;
+                    } else if self.add_host_modal.use_jump_host {
+                        if x >= modal_x + 270.0
+                            && x <= modal_x + 300.0
+                            && y >= f_y
+                            && y <= f_y + 28.0
+                        {
+                            new_hover = HoverTarget::ModalJumpHostPrev;
+                            cursor = CursorIcon::Pointer;
+                        } else if x >= modal_x + modal_w - 54.0
+                            && x <= modal_x + modal_w - 24.0
+                            && y >= f_y
+                            && y <= f_y + 28.0
+                        {
+                            new_hover = HoverTarget::ModalJumpHostNext;
+                            cursor = CursorIcon::Pointer;
+                        } else if x > modal_x + 300.0
+                            && x < modal_x + modal_w - 54.0
+                            && y >= f_y
+                            && y <= f_y + 28.0
+                        {
+                            new_hover = HoverTarget::ModalJumpHostNext;
+                            cursor = CursorIcon::Pointer;
+                        }
+                    }
+
+                    if self.add_host_modal.use_jump_host
+                        && self.add_host_modal.jump_host_id.is_none()
+                    {
+                        f_y += 38.0;
+                        if x >= modal_x + 160.0
+                            && x <= modal_x + modal_w - 24.0
+                            && y >= f_y
+                            && y <= f_y + 32.0
+                        {
+                            new_hover = HoverTarget::ModalField(6);
+                            cursor = CursorIcon::Text;
                         }
                     }
 
@@ -3228,10 +3285,7 @@ impl AppState {
                     self.pending_connections.remove(&session_id);
                     let c = self.terminal_cols as u32;
                     let r = self.terminal_rows as u32;
-                    let r_tx = handle.resize_tx.clone();
-                    self.tokio_handle.spawn(async move {
-                        let _ = r_tx.send((c, r)).await;
-                    });
+                    let _ = handle.resize_tx.send((c, r));
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
                         if *handle.is_connected.read() {
                             tab.status = "🟢 Connected".into();
@@ -4025,6 +4079,11 @@ impl AppState {
                 "Репозиторий EvertySSH на GitHub",
                 "EvertySSH GitHub repository",
             )),
+            HoverTarget::SettingsAboutLinkBoosty => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Поддержать развитие EvertySSH на Boosty 🧡",
+                "Support EvertySSH development on Boosty 🧡",
+            )),
             HoverTarget::SettingsCheckUpdate => std::borrow::Cow::Borrowed(tr(
                 lang,
                 "Проверить наличие обновлений на GitHub",
@@ -4171,6 +4230,7 @@ impl AppState {
                     Some(&mut self.add_host_modal.password)
                 }
             }
+            InputFieldId::AddHost(6) => Some(&mut self.add_host_modal.jump_custom_addr),
             InputFieldId::AddHost(_) => None,
             InputFieldId::KeyTool(0) => Some(&mut self.key_tool_modal.key_name),
             InputFieldId::KeyTool(1) => Some(&mut self.key_tool_modal.comment),
@@ -4230,6 +4290,7 @@ impl AppState {
                     Some(&self.add_host_modal.password)
                 }
             }
+            InputFieldId::AddHost(6) => Some(&self.add_host_modal.jump_custom_addr),
             InputFieldId::AddHost(_) => None,
             InputFieldId::KeyTool(0) => Some(&self.key_tool_modal.key_name),
             InputFieldId::KeyTool(1) => Some(&self.key_tool_modal.comment),
@@ -4754,13 +4815,17 @@ mod tests {
         let (_, _) = app.update_hover(modal_x + 350.0, modal_y + 260.0, w, h);
         assert_eq!(app.hover, HoverTarget::SettingsAboutLinkTelegram);
 
-        // Hover Email link card
-        let (_, _) = app.update_hover(modal_x + 50.0, modal_y + 320.0, w, h);
-        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkEmail);
-
         // Hover GitHub link card
-        let (_, _) = app.update_hover(modal_x + 350.0, modal_y + 320.0, w, h);
+        let (_, _) = app.update_hover(modal_x + 50.0, modal_y + 320.0, w, h);
         assert_eq!(app.hover, HoverTarget::SettingsAboutLinkGithub);
+
+        // Hover Boosty link card
+        let (_, _) = app.update_hover(modal_x + 350.0, modal_y + 320.0, w, h);
+        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkBoosty);
+
+        // Hover Boosty button on author card
+        let (_, _) = app.update_hover(modal_x + modal_w - 100.0, modal_y + 175.0, w, h);
+        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkBoosty);
 
         // Switch to Backup tab
         if let Some(m) = &mut app.settings_modal {
@@ -4802,5 +4867,73 @@ mod tests {
         for compressed_h in [50.0, 60.0, 70.0, 80.0, 100.0, 150.0] {
             let (_, _) = app.update_hover(995.0, 45.0, 1000.0, compressed_h);
         }
+    }
+
+    #[test]
+    fn test_jump_host_cycling_and_modal_save() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = AppState::new(rt.handle().clone()).unwrap();
+
+        app.hosts_doc.hosts = vec![
+            HostConfig {
+                secret_ref: None,
+                id: "bastion-1".into(),
+                name: "Bastion Alpha".into(),
+                hostname: "bastion1.corp".into(),
+                port: 22,
+                username: "admin".into(),
+                group: None,
+                tags: vec![],
+                badge_color: None,
+                auth: AuthConfig::Agent,
+                default_command: None,
+                env: HashMap::new(),
+                jump_host: None,
+            },
+            HostConfig {
+                secret_ref: None,
+                id: "bastion-2".into(),
+                name: "Bastion Beta".into(),
+                hostname: "bastion2.corp".into(),
+                port: 2222,
+                username: "ops".into(),
+                group: None,
+                tags: vec![],
+                badge_color: None,
+                auth: AuthConfig::Agent,
+                default_command: None,
+                env: HashMap::new(),
+                jump_host: None,
+            },
+        ];
+
+        app.open_add_host_dialog();
+        assert!(!app.add_host_modal.use_jump_host);
+        assert_eq!(app.add_host_modal.jump_host_id, None);
+
+        // Enable jump host
+        app.add_host_modal.use_jump_host = true;
+        app.cycle_jump_host(true);
+        assert_eq!(
+            app.add_host_modal.jump_host_id.as_deref(),
+            Some("bastion-1")
+        );
+
+        app.cycle_jump_host(true);
+        assert_eq!(
+            app.add_host_modal.jump_host_id.as_deref(),
+            Some("bastion-2")
+        );
+
+        app.cycle_jump_host(true);
+        // Cycled to Custom
+        assert_eq!(app.add_host_modal.jump_host_id, None);
+
+        // Previous cycles back to bastion-2
+        app.cycle_jump_host(false);
+        assert_eq!(
+            app.add_host_modal.jump_host_id.as_deref(),
+            Some("bastion-2")
+        );
     }
 }

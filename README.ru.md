@@ -14,10 +14,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.7-2dd4bf?style=for-the-badge" alt="Release v0.2.7" />
+  <img src="https://img.shields.io/badge/Release-v0.2.8-2dd4bf?style=for-the-badge" alt="Release v0.2.8" />
   <img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/UI_Engine-EvertyUI-2dd4bf?style=for-the-badge" alt="EvertyUI" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0284c7?style=for-the-badge" alt="Platforms" />
+  <a href="https://boosty.to/vaali/donate"><img src="https://img.shields.io/badge/Поддержать-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Поддержать на Boosty" /></a>
   <img src="https://img.shields.io/badge/License-MIT-emerald?style=for-the-badge" alt="License" />
 </p>
 
@@ -65,6 +66,7 @@
 
 ### 🖥️ Управление серверами (Hosts Manager)
 * **Быстрое добавление и редактирование:** диалоговые окна с поддержкой горячих клавиш (`Ctrl+N`), группировка (`Production`, `Staging`, `Personal`).
+* **🏰 Поддержка Jump Host (бастион / ProxyJump):** бесшовный доступ к серверам в закрытых облачных подсетях и изолированных контурах через промежуточный сервер-бастион в 1 клик прямо из интерфейса.
 * **Гибкая аутентификация:** системный `SSH-Agent` (включая Windows OpenSSH Authentication Agent), публичные/приватные ключи Ed25519/RSA или пароль.
 * **Защита от случайного удаления:** аккуратное подтверждающее окно перед удалением хоста.
 * **Хранение конфигурации:** чистый, понятный формат TOML (`~/.evertyssh/hosts.toml`).
@@ -166,6 +168,20 @@ cargo run -p everty-ssh
 * [Архитектура приложения и движка EvertyUI](docs/ARCHITECTURE.md)
 * [Безопасность и проверка ключей хоста (known_hosts)](docs/SECURITY.md)
 * [Полная таблица горячих клавиш](docs/KEYBOARD_SHORTCUTS.md)
+
+---
+
+## 🧡 Поддержать проект
+
+Если вам нравится **EvertySSH** и вы хотите поддержать дальнейшее развитие клиента, внедрение новых возможностей и независимого движка EvertyUI:
+
+<p align="center">
+  <a href="https://boosty.to/vaali/donate">
+    <img src="https://img.shields.io/badge/Поддержать%20на-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Поддержать на Boosty" height="40" />
+  </a>
+</p>
+
+Ваша поддержка напрямую помогает проекту развиваться быстрее и качественнее!
 
 ---
 

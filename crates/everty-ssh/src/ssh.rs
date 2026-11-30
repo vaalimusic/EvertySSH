@@ -225,7 +225,7 @@ pub struct SshSessionHandle {
     pub session_id: String,
     pub host: HostConfig,
     pub input_tx: mpsc::Sender<Vec<u8>>,
-    pub resize_tx: mpsc::Sender<(u32, u32)>,
+    pub resize_tx: tokio::sync::watch::Sender<(u32, u32)>,
     pub is_connected: Arc<parking_lot::RwLock<bool>>,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -242,7 +242,7 @@ impl SshSessionHandle {
     #[cfg(test)]
     pub(crate) fn fixture(host: HostConfig) -> (Self, mpsc::Receiver<Vec<u8>>) {
         let (input_tx, input_rx) = mpsc::channel(128);
-        let (resize_tx, _resize_rx) = mpsc::channel(16);
+        let (resize_tx, _resize_rx) = tokio::sync::watch::channel((80, 24));
         (
             Self {
                 session_id: host.id.clone(),
@@ -263,10 +263,9 @@ impl SshSessionHandle {
             .map_err(|e| format!("Failed to send data to SSH channel: {e}"))
     }
 
-    pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), String> {
+    pub fn resize(&self, cols: u32, rows: u32) -> Result<(), String> {
         self.resize_tx
             .send((cols, rows))
-            .await
             .map_err(|e| format!("Failed to send resize to SSH channel: {e}"))
     }
 }
@@ -289,45 +288,18 @@ pub async fn connect_ssh(
     .await
 }
 
-async fn connect_ssh_with_path(
-    host: HostConfig,
-    session_id: String,
-    initial_cols: u32,
-    initial_rows: u32,
-    event_tx: Sender<AppEvent>,
-    known_hosts_path: PathBuf,
-) -> Result<SshSessionHandle, String> {
-    let config = Arc::new(client::Config::default());
-    let addr = format!("{}:{}", host.hostname, host.port);
-
-    // 1. TCP Connection + Server Key Verification with 30s timeout
-    let (waiting_for_key, paused) = tokio::sync::watch::channel(false);
-    let handler = SshClientHandler {
-        session_id: session_id.clone(),
-        host: host.hostname.clone(),
-        port: host.port,
-        event_tx: event_tx.clone(),
-        waiting_for_key,
-        known_hosts_path,
-    };
-    let connect_fut = client::connect(config, (host.hostname.as_str(), host.port), handler);
-    let mut session = match network_timeout(connect_fut, paused, Duration::from_secs(30)).await {
-        Ok(res) => res.map_err(|e| format_ssh_error(&addr, &e.to_string()))?,
-        Err(_) => {
-            return Err(format!(
-                "Таймаут подключения к {addr} (превышено 30 сек). Сервер недоступен или блокирует порт {}.",
-                host.port
-            ))
-        }
-    };
-
-    // 2. Authentication with 7s timeout
+async fn authenticate_client(
+    session: &mut client::Handle<SshClientHandler>,
+    username: &str,
+    auth: &AuthConfig,
+    addr: &str,
+) -> Result<(), String> {
     let auth_fut = async {
-        match &host.auth {
+        match auth {
             AuthConfig::Password { password } => {
                 if let Some(pwd) = password {
                     session
-                        .authenticate_password(&host.username, pwd)
+                        .authenticate_password(username, pwd)
                         .await
                         .map_err(|e| format!("Ошибка проверки пароля: {e}"))
                 } else {
@@ -345,7 +317,7 @@ async fn connect_ssh_with_path(
                 .map_err(|e| format!("Cannot read private key: {e}"))?;
 
                 session
-                    .authenticate_publickey(&host.username, Arc::new(key))
+                    .authenticate_publickey(username, Arc::new(key))
                     .await
                     .map_err(|e| format!("Ошибка проверки SSH ключа: {e}"))
             }
@@ -361,9 +333,8 @@ async fn connect_ssh_with_path(
 
                 let mut authed = false;
                 for pubkey in identities {
-                    let (ret_agent, res) = session
-                        .authenticate_future(&host.username, pubkey, agent)
-                        .await;
+                    let (ret_agent, res) =
+                        session.authenticate_future(username, pubkey, agent).await;
                     agent = ret_agent;
                     if let Ok(true) = res {
                         authed = true;
@@ -375,24 +346,122 @@ async fn connect_ssh_with_path(
         }
     };
 
-    let auth_success = match tokio::time::timeout(Duration::from_secs(7), auth_fut).await {
+    let auth_success = match tokio::time::timeout(Duration::from_secs(30), auth_fut).await {
         Ok(res) => res?,
         Err(_) => {
             return Err(format!(
-                "Таймаут аутентификации пользователя '{}' на сервере {addr} (превышено 7 сек)",
-                host.username
-            ))
+            "Таймаут аутентификации пользователя '{username}' на сервере {addr} (превышено 30 сек)"
+        ))
         }
     };
 
     if !auth_success {
         return Err(format!(
-            "Аутентификация отклонена сервером: неверный логин/пароль или ключ не принят (пользователь '{}' на {})",
-            host.username, addr
+            "Аутентификация отклонена сервером: неверный логин/пароль или ключ не принят (пользователь '{username}' на {addr})"
         ));
     }
+    Ok(())
+}
 
-    // 3. Open session channel + PTY + Shell with 5s timeout
+async fn connect_ssh_with_path(
+    host: HostConfig,
+    session_id: String,
+    initial_cols: u32,
+    initial_rows: u32,
+    event_tx: Sender<AppEvent>,
+    known_hosts_path: PathBuf,
+) -> Result<SshSessionHandle, String> {
+    let config = Arc::new(client::Config::default());
+    let addr = format!("{}:{}", host.hostname, host.port);
+
+    // 1. Connection (Direct or via Jump Host / Bastion)
+    let (mut session, _jump_session) = if let Some(jump) = &host.jump_host {
+        let jump_addr = format!("{}:{}", jump.hostname, jump.port);
+        let (jump_waiting, jump_paused) = tokio::sync::watch::channel(false);
+        let jump_handler = SshClientHandler {
+            session_id: format!("{}_jump", session_id),
+            host: jump.hostname.clone(),
+            port: jump.port,
+            event_tx: event_tx.clone(),
+            waiting_for_key: jump_waiting,
+            known_hosts_path: known_hosts_path.clone(),
+        };
+
+        let jump_connect_fut = client::connect(
+            config.clone(),
+            (jump.hostname.as_str(), jump.port),
+            jump_handler,
+        );
+        let mut jump_session = match network_timeout(jump_connect_fut, jump_paused, Duration::from_secs(30)).await {
+            Ok(res) => res.map_err(|e| format!("Jump Host ({jump_addr}): {}", format_ssh_error(&jump_addr, &e.to_string())))?,
+            Err(_) => {
+                return Err(format!(
+                    "Таймаут подключения к Jump Host {jump_addr} (превышено 30 сек). Сервер недоступен или блокирует порт {}.",
+                    jump.port
+                ))
+            }
+        };
+
+        authenticate_client(&mut jump_session, &jump.username, &jump.auth, &jump_addr)
+            .await
+            .map_err(|e| format!("Jump Host ({jump_addr}): {e}"))?;
+
+        let channel = jump_session
+            .channel_open_direct_tcpip(host.hostname.as_str(), host.port as u32, "127.0.0.1", 0)
+            .await
+            .map_err(|e| format!("Jump Host ({jump_addr}) отклонил проброс к {addr}: {e}"))?;
+
+        let stream = channel.into_stream();
+
+        let (waiting_for_key, paused) = tokio::sync::watch::channel(false);
+        let handler = SshClientHandler {
+            session_id: session_id.clone(),
+            host: host.hostname.clone(),
+            port: host.port,
+            event_tx: event_tx.clone(),
+            waiting_for_key,
+            known_hosts_path,
+        };
+
+        let target_connect_fut = client::connect_stream(config, stream, handler);
+        let target_session =
+            match network_timeout(target_connect_fut, paused, Duration::from_secs(30)).await {
+                Ok(res) => res.map_err(|e| format_ssh_error(&addr, &e.to_string()))?,
+                Err(_) => {
+                    return Err(format!(
+                "Таймаут подключения к целевому серверу {addr} через Jump Host (превышено 30 сек)"
+            ))
+                }
+            };
+
+        (target_session, Some(jump_session))
+    } else {
+        let (waiting_for_key, paused) = tokio::sync::watch::channel(false);
+        let handler = SshClientHandler {
+            session_id: session_id.clone(),
+            host: host.hostname.clone(),
+            port: host.port,
+            event_tx: event_tx.clone(),
+            waiting_for_key,
+            known_hosts_path,
+        };
+        let connect_fut = client::connect(config, (host.hostname.as_str(), host.port), handler);
+        let target_session = match network_timeout(connect_fut, paused, Duration::from_secs(30)).await {
+            Ok(res) => res.map_err(|e| format_ssh_error(&addr, &e.to_string()))?,
+            Err(_) => {
+                return Err(format!(
+                    "Таймаут подключения к {addr} (превышено 30 сек). Сервер недоступен или блокирует порт {}.",
+                    host.port
+                ))
+            }
+        };
+        (target_session, None)
+    };
+
+    // 2. Authentication with 30s timeout
+    authenticate_client(&mut session, &host.username, &host.auth, &addr).await?;
+
+    // 3. Open session channel + PTY + Shell with 15s timeout
     let channel_fut = async {
         let channel = session
             .channel_open_session()
@@ -420,17 +489,18 @@ async fn connect_ssh_with_path(
         Ok::<_, String>(channel)
     };
 
-    let mut channel = match tokio::time::timeout(Duration::from_secs(5), channel_fut).await {
+    let mut channel = match tokio::time::timeout(Duration::from_secs(15), channel_fut).await {
         Ok(res) => res?,
         Err(_) => {
             return Err(format!(
-                "Таймаут запуска оболочки на сервере {addr} (превышено 5 сек)"
+                "Таймаут запуска оболочки на сервере {addr} (превышено 15 сек)"
             ))
         }
     };
 
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(128);
-    let (resize_tx, mut resize_rx) = mpsc::channel::<(u32, u32)>(16);
+    let (resize_tx, mut resize_rx) =
+        tokio::sync::watch::channel::<(u32, u32)>((initial_cols, initial_rows));
     let is_connected = Arc::new(parking_lot::RwLock::new(true));
     let is_connected_clone = is_connected.clone();
 
@@ -439,6 +509,7 @@ async fn connect_ssh_with_path(
     // Keep the authenticated connection alive until its channel is closed.
     tokio::spawn(async move {
         let _session = session;
+        let _jump = _jump_session;
         let mut error = None;
         loop {
             tokio::select! {
@@ -447,8 +518,10 @@ async fn connect_ssh_with_path(
                     let Some(data) = input else { break; };
                     if let Err(e) = channel.data(&data[..]).await { error = Some(e.to_string()); break; }
                 }
-                Some((cols, rows)) = resize_rx.recv() => {
-                    if let Err(e) = channel.window_change(cols, rows, 0, 0).await { error = Some(e.to_string()); break; }
+                res = resize_rx.changed() => {
+                    if res.is_err() { break; }
+                    let (c, r) = *resize_rx.borrow_and_update();
+                    if let Err(e) = channel.window_change(c, r, 0, 0).await { error = Some(e.to_string()); break; }
                 }
                 msg = channel.wait() => {
                     match msg {

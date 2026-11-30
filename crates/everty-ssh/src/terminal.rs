@@ -119,6 +119,35 @@ impl TerminalScreen {
             self.primary_saved_cursor = (self.cursor_x, self.cursor_y);
             self.saved_cursor = (self.cursor_x, self.cursor_y);
             self.is_alt_screen = true;
+
+            for row in &mut self.screen {
+                row.resize(
+                    self.cols,
+                    Cell {
+                        ch: ' ',
+                        fg: self.default_fg,
+                        bg: self.default_bg,
+                        bold: false,
+                        underline: false,
+                    },
+                );
+            }
+            while self.screen.len() < self.rows {
+                self.screen.push(vec![
+                    Cell {
+                        ch: ' ',
+                        fg: self.default_fg,
+                        bg: self.default_bg,
+                        bold: false,
+                        underline: false,
+                    };
+                    self.cols
+                ]);
+            }
+            if self.screen.len() > self.rows {
+                self.screen.truncate(self.rows);
+            }
+
             if clear {
                 for row in &mut self.screen {
                     for cell in row.iter_mut() {
@@ -155,6 +184,38 @@ impl TerminalScreen {
             self.alt_cursor = (self.cursor_x, self.cursor_y);
             self.alt_saved_cursor = self.saved_cursor;
             self.is_alt_screen = false;
+
+            // Ensure restored active screen has rows at least `self.cols` wide
+            for row in &mut self.screen {
+                if self.cols > row.len() {
+                    row.resize(
+                        self.cols,
+                        Cell {
+                            ch: ' ',
+                            fg: self.default_fg,
+                            bg: self.default_bg,
+                            bold: false,
+                            underline: false,
+                        },
+                    );
+                }
+            }
+            while self.screen.len() < self.rows {
+                self.screen.push(vec![
+                    Cell {
+                        ch: ' ',
+                        fg: self.default_fg,
+                        bg: self.default_bg,
+                        bold: false,
+                        underline: false,
+                    };
+                    self.cols
+                ]);
+            }
+            if self.screen.len() > self.rows {
+                self.screen.truncate(self.rows);
+            }
+
             if restore_cursor {
                 self.cursor_x = self.primary_saved_cursor.0.min(self.cols.saturating_sub(1));
                 self.cursor_y = self.primary_saved_cursor.1.min(self.rows.saturating_sub(1));
@@ -181,138 +242,161 @@ impl TerminalScreen {
         self.scroll_top = 0;
         self.scroll_bottom = rows.saturating_sub(1);
 
-        // Resize column width for all rows in active screen
-        for row in &mut self.screen {
-            row.resize(
-                cols,
-                Cell {
-                    ch: ' ',
-                    fg: self.default_fg,
-                    bg: self.default_bg,
-                    bold: false,
-                    underline: false,
-                },
-            );
+        let is_alt = self.is_alt_screen;
+        let default_fg = self.default_fg;
+        let default_bg = self.default_bg;
+
+        // 1. Primary Screen & Scrollback:
+        // Always protect the persistent primary buffer from destructive truncation,
+        // and exchange rows with scrollback whether active or in background.
+        let primary = if is_alt {
+            &mut self.primary_screen
+        } else {
+            &mut self.screen
+        };
+
+        // Horizontal: Expand rows if wider; NEVER truncate existing cells when shrinking!
+        for row in primary.iter_mut() {
+            if cols > row.len() {
+                row.resize(
+                    cols,
+                    Cell {
+                        ch: ' ',
+                        fg: default_fg,
+                        bg: default_bg,
+                        bold: false,
+                        underline: false,
+                    },
+                );
+            }
         }
 
-        // Also resize column width for scrollback rows
-        for row in &mut self.scrollback {
-            row.resize(
-                cols,
-                Cell {
-                    ch: ' ',
-                    fg: self.default_fg,
-                    bg: self.default_bg,
-                    bold: false,
-                    underline: false,
-                },
-            );
-        }
-
-        if !self.is_alt_screen {
-            if rows < old_rows {
-                // Height decreased (window compressed vertically).
-                // Ensure active output and prompt at the bottom stay in view by shifting
-                // top lines into scrollback instead of discarding bottom lines.
-                let last_used = self
-                    .screen
-                    .iter()
-                    .rposition(|row| row.iter().any(|c| c.ch != ' ' || c.bg != self.default_bg))
-                    .unwrap_or(0);
-                let bottom_active = last_used.max(self.cursor_y);
-                if bottom_active >= rows {
-                    let overflow = (bottom_active + 1 - rows).min(self.screen.len());
-                    for _ in 0..overflow {
-                        let top_row = self.screen.remove(0);
-                        if self.scrollback.len() >= self.max_scrollback {
-                            self.scrollback.pop_front();
-                        }
-                        self.scrollback.push_back(top_row);
+        // Vertical adjustment for primary screen using scrollback:
+        if rows < old_rows {
+            // Height decreased: move top rows into scrollback so bottom active lines/prompt stay in view
+            let cursor_y = if is_alt {
+                self.primary_cursor.1
+            } else {
+                self.cursor_y
+            };
+            let last_used = primary
+                .iter()
+                .rposition(|row| row.iter().any(|c| c.ch != ' ' || c.bg != default_bg))
+                .unwrap_or(0);
+            let bottom_active = last_used.max(cursor_y);
+            if bottom_active >= rows {
+                let overflow = (bottom_active + 1 - rows).min(primary.len());
+                for _ in 0..overflow {
+                    let top_row = primary.remove(0);
+                    if self.scrollback.len() >= self.max_scrollback {
+                        self.scrollback.pop_front();
                     }
+                    self.scrollback.push_back(top_row);
+                }
+                if is_alt {
+                    self.primary_cursor.1 = self.primary_cursor.1.saturating_sub(overflow);
+                    self.primary_saved_cursor.1 =
+                        self.primary_saved_cursor.1.saturating_sub(overflow);
+                } else {
                     self.cursor_y = self.cursor_y.saturating_sub(overflow);
                 }
-            } else if rows > old_rows && self.scroll_offset == 0 {
-                // Height increased (window expanded vertically).
-                // Pull lines from scrollback to top of screen so the prompt stays anchored at bottom.
-                let diff = rows - old_rows;
-                let pull_count = diff.min(self.scrollback.len());
-                for _ in 0..pull_count {
-                    if let Some(mut row) = self.scrollback.pop_back() {
+            }
+        } else if rows > old_rows && (is_alt || self.scroll_offset == 0) {
+            // Height increased: pull lines from scrollback to top of screen so prompt stays anchored
+            let diff = rows - old_rows;
+            let pull_count = diff.min(self.scrollback.len());
+            for _ in 0..pull_count {
+                if let Some(mut row) = self.scrollback.pop_back() {
+                    if cols > row.len() {
                         row.resize(
                             cols,
                             Cell {
                                 ch: ' ',
-                                fg: self.default_fg,
-                                bg: self.default_bg,
+                                fg: default_fg,
+                                bg: default_bg,
                                 bold: false,
                                 underline: false,
                             },
                         );
-                        self.screen.insert(0, row);
                     }
+                    primary.insert(0, row);
                 }
+            }
+            if is_alt {
+                self.primary_cursor.1 =
+                    (self.primary_cursor.1 + pull_count).min(rows.saturating_sub(1));
+                self.primary_saved_cursor.1 =
+                    (self.primary_saved_cursor.1 + pull_count).min(rows.saturating_sub(1));
+            } else {
                 self.cursor_y = (self.cursor_y + pull_count).min(rows.saturating_sub(1));
             }
         }
 
-        // Ensure active screen has exactly `rows` rows
-        while self.screen.len() < rows {
-            self.screen.push(vec![
+        // Ensure primary screen has exactly `rows` rows
+        while primary.len() < rows {
+            primary.push(vec![
                 Cell {
                     ch: ' ',
-                    fg: self.default_fg,
-                    bg: self.default_bg,
+                    fg: default_fg,
+                    bg: default_bg,
                     bold: false,
                     underline: false,
                 };
                 cols
             ]);
         }
-        if self.screen.len() > rows {
-            self.screen.truncate(rows);
+        if primary.len() > rows {
+            primary.truncate(rows);
         }
 
-        // Resize the inactive screen buffer
-        let inactive = if self.is_alt_screen {
-            &mut self.primary_screen
+        // Clamp primary cursor coordinates
+        if is_alt {
+            self.primary_cursor.0 = self.primary_cursor.0.min(cols.saturating_sub(1));
+            self.primary_cursor.1 = self.primary_cursor.1.min(rows.saturating_sub(1));
+            self.primary_saved_cursor.0 = self.primary_saved_cursor.0.min(cols.saturating_sub(1));
+            self.primary_saved_cursor.1 = self.primary_saved_cursor.1.min(rows.saturating_sub(1));
+        }
+
+        // 2. Alt Screen Buffer (htop, mc, nano):
+        // Alt screen has no scrollback; it is a direct grid that gets redrawn by the TUI on SIGWINCH.
+        let alt = if is_alt {
+            &mut self.screen
         } else {
             &mut self.alt_screen
         };
-        for row in inactive.iter_mut() {
+
+        for row in alt.iter_mut() {
             row.resize(
                 cols,
                 Cell {
                     ch: ' ',
-                    fg: self.default_fg,
-                    bg: self.default_bg,
+                    fg: default_fg,
+                    bg: default_bg,
                     bold: false,
                     underline: false,
                 },
             );
         }
-        while inactive.len() < rows {
-            inactive.push(vec![
+        while alt.len() < rows {
+            alt.push(vec![
                 Cell {
                     ch: ' ',
-                    fg: self.default_fg,
-                    bg: self.default_bg,
+                    fg: default_fg,
+                    bg: default_bg,
                     bold: false,
                     underline: false,
                 };
                 cols
             ]);
         }
-        if inactive.len() > rows {
-            inactive.truncate(rows);
+        if alt.len() > rows {
+            alt.truncate(rows);
         }
 
+        // Clamp active screen cursor
+        self.cursor_x = self.cursor_x.min(cols.saturating_sub(1));
+        self.cursor_y = self.cursor_y.min(rows.saturating_sub(1));
         self.wrap_next = false;
-        if self.cursor_x >= cols {
-            self.cursor_x = cols.saturating_sub(1);
-        }
-        if self.cursor_y >= rows {
-            self.cursor_y = rows.saturating_sub(1);
-        }
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
     }
 
@@ -345,7 +429,9 @@ impl TerminalScreen {
         }
 
         if self.is_alt_screen || self.scroll_offset == 0 {
-            self.screen.get(visual_y).map(|r| r.as_slice())
+            self.screen
+                .get(visual_y)
+                .map(|r| &r[..self.cols.min(r.len())])
         } else {
             let total_scrollback = self.scrollback.len();
             if self.scroll_offset > total_scrollback {
@@ -354,10 +440,14 @@ impl TerminalScreen {
             let scrollback_start = total_scrollback - self.scroll_offset;
             let offset = scrollback_start + visual_y;
             if offset < total_scrollback {
-                self.scrollback.get(offset).map(|r| r.as_slice())
+                self.scrollback
+                    .get(offset)
+                    .map(|r| &r[..self.cols.min(r.len())])
             } else {
                 let screen_idx = offset - total_scrollback;
-                self.screen.get(screen_idx).map(|r| r.as_slice())
+                self.screen
+                    .get(screen_idx)
+                    .map(|r| &r[..self.cols.min(r.len())])
             }
         }
     }
@@ -498,6 +588,18 @@ impl Perform for TerminalScreen {
 
         if y < self.screen.len() && x < self.cols {
             if let Some(row) = self.screen.get_mut(y) {
+                if row.len() < self.cols {
+                    row.resize(
+                        self.cols,
+                        Cell {
+                            ch: ' ',
+                            fg: self.default_fg,
+                            bg: self.default_bg,
+                            bold: false,
+                            underline: false,
+                        },
+                    );
+                }
                 if x < row.len() {
                     row[x] = Cell {
                         ch: c,
@@ -748,7 +850,8 @@ impl Perform for TerminalScreen {
                 if cur_y < self.screen.len() {
                     match mode {
                         0 => {
-                            for x in cur_x..self.cols {
+                            let end = self.cols.max(self.screen[cur_y].len());
+                            for x in cur_x..end {
                                 if x < self.screen[cur_y].len() {
                                     self.screen[cur_y][x] = Cell::default();
                                 }
@@ -1516,6 +1619,24 @@ mod tests {
     }
 
     #[test]
+    fn test_terminal_horizontal_resize_preserves_content() {
+        let mut term = Terminal::new(80, 24, 100);
+        term.write_bytes(b"A very long line with important server output data here\r\n");
+
+        // Shrink horizontally to 40 columns
+        term.resize(40, 24);
+        assert_eq!(term.cols(), 40);
+        let row_shrunk: String = term.get_row(0).unwrap().iter().map(|c| c.ch).collect();
+        assert_eq!(row_shrunk, "A very long line with important server o");
+
+        // Re-expand back to 80 columns: content was not destroyed or turned into spaces
+        term.resize(80, 24);
+        assert_eq!(term.cols(), 80);
+        let row_expanded: String = term.get_row(0).unwrap().iter().map(|c| c.ch).collect();
+        assert!(row_expanded.starts_with("A very long line with important server output data here"));
+    }
+
+    #[test]
     fn test_terminal_application_cursor_keys_mode() {
         let mut term = Terminal::new(80, 24, 100);
         assert!(!term.application_cursor_keys());
@@ -1633,5 +1754,46 @@ mod tests {
         let resps = term.take_pending_responses();
         assert_eq!(resps.len(), 1);
         assert_eq!(resps[0], b"\x1b[8;16R");
+    }
+
+    #[test]
+    fn test_resize_in_alt_screen_preserves_primary_content_and_columns() {
+        let mut term = Terminal::new(80, 24, 100);
+        let motd =
+            "Welcome to Ubuntu 24.04.2 LTS (GNU/Linux 6.8.0-something-really-long-text-12345)";
+        term.write_bytes(format!("{motd}\r\n").as_bytes());
+        term.write_bytes(b" * Documentation:  https://help.ubuntu.com/really/long/path/here\r\n");
+        term.write_bytes(b"user@host:~$ ");
+
+        // Enter alt screen (like htop)
+        term.write_bytes(b"\x1b[?1049h");
+        assert!(term.is_alt_screen());
+        term.write_bytes(b"htop running here...");
+
+        // Squeeze window horizontally to 40 cols and vertically to 15 rows while in htop
+        term.resize(40, 15);
+        assert_eq!(term.cols(), 40);
+
+        // Expand window back to 120 cols and 30 rows
+        term.resize(120, 30);
+        assert_eq!(term.cols(), 120);
+
+        // Exit alt screen (htop exits via Ctrl+C / q)
+        term.write_bytes(b"\x1b[?1049l");
+        assert!(!term.is_alt_screen());
+
+        // Primary screen must have full un-truncated content!
+        let row0: String = term.get_row(0).unwrap().iter().map(|c| c.ch).collect();
+        assert!(
+            row0.contains(
+                "Welcome to Ubuntu 24.04.2 LTS (GNU/Linux 6.8.0-something-really-long-text-12345)"
+            ),
+            "Expected row0 to preserve long string, got: {row0}"
+        );
+        let row1: String = term.get_row(1).unwrap().iter().map(|c| c.ch).collect();
+        assert!(
+            row1.contains("https://help.ubuntu.com/really/long/path/here"),
+            "Expected row1 to preserve long URL, got: {row1}"
+        );
     }
 }

@@ -13,12 +13,26 @@ impl AppState {
         }
     }
 
-    pub fn connect_to_host(&mut self, host: HostConfig) {
+    pub fn connect_to_host(&mut self, mut host: HostConfig) {
         if self.is_app_locked {
             return;
         }
         let session_id = uuid::Uuid::new_v4().to_string();
         let host_address = format!("{}:{}", host.hostname, host.port);
+
+        let mut via_jump_msg = String::new();
+        if let Some(ref mut jh) = host.jump_host {
+            if let Some(ref hid) = jh.host_id {
+                if let Some(source) = self.hosts_doc.hosts.iter().find(|h| &h.id == hid) {
+                    jh.hostname = source.hostname.clone();
+                    jh.port = source.port;
+                    jh.username = source.username.clone();
+                    jh.auth = source.auth.clone();
+                }
+            }
+            via_jump_msg = format!(" via Jump Host {}@{}:{}", jh.username, jh.hostname, jh.port);
+        }
+
         let mut terminal = Terminal::new(
             self.terminal_cols,
             self.terminal_rows,
@@ -26,10 +40,11 @@ impl AppState {
         );
         terminal.write_bytes(
             format!(
-                "\x1b[38;2;45;212;191mEvertySSH v{}\x1b[0m\r\nConnecting to {}@{}...\r\n",
+                "\x1b[38;2;45;212;191mEvertySSH v{}\x1b[0m\r\nConnecting to {}@{}{}...\r\n",
                 env!("CARGO_PKG_VERSION"),
                 host.username,
-                host_address
+                host_address,
+                via_jump_msg
             )
             .as_bytes(),
         );

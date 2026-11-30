@@ -346,6 +346,26 @@ impl EvertySshApp {
                 self.state.add_host_modal.auth_mode = mode;
                 self.request_redraw();
             }
+            HoverTarget::ModalToggleJumpHost => {
+                self.state.add_host_modal.use_jump_host = !self.state.add_host_modal.use_jump_host;
+                if self.state.add_host_modal.use_jump_host
+                    && self.state.add_host_modal.jump_host_id.is_none()
+                {
+                    let hosts = self.state.get_available_jump_hosts();
+                    if let Some(first) = hosts.first() {
+                        self.state.add_host_modal.jump_host_id = Some(first.id.clone());
+                    }
+                }
+                self.request_redraw();
+            }
+            HoverTarget::ModalJumpHostPrev => {
+                self.state.cycle_jump_host(false);
+                self.request_redraw();
+            }
+            HoverTarget::ModalJumpHostNext => {
+                self.state.cycle_jump_host(true);
+                self.request_redraw();
+            }
             HoverTarget::ModalSave => {
                 self.state.save_host_from_modal(false);
                 self.request_redraw();
@@ -521,6 +541,9 @@ impl EvertySshApp {
             HoverTarget::SettingsAboutLinkGithub => {
                 open_browser_url("https://github.com/vaalimusic/EvertySSH");
             }
+            HoverTarget::SettingsAboutLinkBoosty => {
+                open_browser_url("https://boosty.to/vaali/donate");
+            }
             HoverTarget::SettingsCheckUpdate => {
                 self.state.trigger_update_check();
                 self.request_redraw();
@@ -683,6 +706,7 @@ impl EvertySshApp {
                             badge_color: Some("#2dd4bf".into()),
                             default_command: None,
                             env: std::collections::HashMap::new(),
+                            jump_host: None,
                         };
                         self.state.connect_to_host(host);
                     }
@@ -931,7 +955,8 @@ impl ApplicationHandler for EvertySshApp {
 
         let attr = WindowAttributes::default()
             .with_title("EvertySSH — Универсальный SSH клиент")
-            .with_inner_size(WinitPhysicalSize::new(1120, 720));
+            .with_inner_size(WinitPhysicalSize::new(1120, 720))
+            .with_min_inner_size(WinitPhysicalSize::new(760, 480));
 
         let window = Arc::new(
             event_loop

@@ -1,6 +1,42 @@
 use super::*;
 
 impl AppState {
+    pub fn get_available_jump_hosts(&self) -> Vec<&HostConfig> {
+        let editing_id = self.add_host_modal.editing_id.as_deref();
+        self.hosts_doc
+            .hosts
+            .iter()
+            .filter(|h| Some(h.id.as_str()) != editing_id)
+            .collect()
+    }
+
+    pub fn cycle_jump_host(&mut self, next: bool) {
+        let hosts = self.get_available_jump_hosts();
+        let total = hosts.len() + 1;
+        let cur_idx = if let Some(ref cur_id) = self.add_host_modal.jump_host_id {
+            hosts
+                .iter()
+                .position(|h| &h.id == cur_id)
+                .unwrap_or(hosts.len())
+        } else {
+            hosts.len()
+        };
+
+        let new_idx = if next {
+            (cur_idx + 1) % total
+        } else if cur_idx == 0 {
+            total.saturating_sub(1)
+        } else {
+            cur_idx - 1
+        };
+
+        if new_idx < hosts.len() {
+            self.add_host_modal.jump_host_id = Some(hosts[new_idx].id.clone());
+        } else {
+            self.add_host_modal.jump_host_id = None;
+        }
+    }
+
     pub fn open_add_host_dialog(&mut self) {
         self.add_host_modal = AddHostModal {
             is_open: true,
@@ -17,6 +53,9 @@ impl AppState {
             show_password: false,
             badge_color: "#2dd4bf".into(),
             active_field: 0,
+            use_jump_host: false,
+            jump_host_id: None,
+            jump_custom_addr: TextInput::default(),
             error_msg: None,
         };
         self.caret_visible = true;
@@ -43,6 +82,23 @@ impl AppState {
                 ),
             };
 
+            let (use_jump_host, jump_host_id, jump_custom_addr) = match &host.jump_host {
+                Some(jh) => {
+                    let (jid, caddr) = if let Some(ref hid) = jh.host_id {
+                        (Some(hid.clone()), String::new())
+                    } else {
+                        let addr = if jh.username.is_empty() {
+                            format!("{}:{}", jh.hostname, jh.port)
+                        } else {
+                            format!("{}@{}:{}", jh.username, jh.hostname, jh.port)
+                        };
+                        (None, addr)
+                    };
+                    (true, jid, TextInput::new(caddr))
+                }
+                None => (false, None, TextInput::default()),
+            };
+
             self.add_host_modal = AddHostModal {
                 is_open: true,
                 is_editing: true,
@@ -58,6 +114,9 @@ impl AppState {
                 show_password: false,
                 badge_color: host.badge_color.clone().unwrap_or_else(|| "#2dd4bf".into()),
                 active_field: 0,
+                use_jump_host,
+                jump_host_id,
+                jump_custom_addr,
                 error_msg: None,
             };
             self.caret_visible = true;
@@ -108,6 +167,40 @@ impl AppState {
             },
         };
 
+        let jump_host = if self.add_host_modal.use_jump_host {
+            if let Some(ref hid) = self.add_host_modal.jump_host_id {
+                Some(JumpHostConfig {
+                    host_id: Some(hid.clone()),
+                    ..Default::default()
+                })
+            } else {
+                let custom = self.add_host_modal.jump_custom_addr.text.trim();
+                if !custom.is_empty() {
+                    let (user_part, rest) = if let Some((u, r)) = custom.split_once('@') {
+                        (u.to_string(), r)
+                    } else {
+                        ("root".to_string(), custom)
+                    };
+                    let (host_part, port_part) = if let Some((h, p)) = rest.split_once(':') {
+                        (h.to_string(), p.parse::<u16>().unwrap_or(22))
+                    } else {
+                        (rest.to_string(), 22)
+                    };
+                    Some(JumpHostConfig {
+                        host_id: None,
+                        hostname: host_part,
+                        port: port_part,
+                        username: user_part,
+                        auth: AuthConfig::Agent,
+                    })
+                } else {
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let id = self
             .add_host_modal
             .editing_id
@@ -127,6 +220,7 @@ impl AppState {
             auth,
             default_command: None,
             env: HashMap::new(),
+            jump_host,
         };
 
         let mut proposed = self.hosts_doc.clone();

@@ -14,10 +14,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.7-2dd4bf?style=for-the-badge" alt="Release v0.2.7" />
+  <img src="https://img.shields.io/badge/Release-v0.2.8-2dd4bf?style=for-the-badge" alt="Release v0.2.8" />
   <img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/UI_Engine-EvertyUI-2dd4bf?style=for-the-badge" alt="EvertyUI" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0284c7?style=for-the-badge" alt="Platforms" />
+  <a href="https://boosty.to/vaali/donate"><img src="https://img.shields.io/badge/Support-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Support on Boosty" /></a>
   <img src="https://img.shields.io/badge/License-MIT-emerald?style=for-the-badge" alt="License" />
 </p>
 
@@ -37,6 +38,7 @@ The interface is designed in the signature **Everty** *Cyber Midnight* theme (`#
 
 * **⚡ Blazing Fast:** < 20ms startup time, tiny memory footprint (< 35 MB RAM), and 0% CPU consumption when idle.
 * **🛡️ Security by Default:** Automatic host key verification against `~/.ssh/known_hosts` to protect against local network ARP-spoofing and Man-in-the-Middle (MITM) attacks. Master-password locking supported.
+* **🏰 SSH Jump Host (ProxyJump / Bastion):** Seamless tunneling through intermediate bastion hosts to reach isolated corporate/cloud subnets in 1 click from GUI.
 * **🪟 True Split Screen:** Side-by-side terminal session split (`Ctrl+Alt+S`) with independent PTY streaming and a clean, non-intrusive 2px divider.
 * **🔑 SSH Key Studio:** Generate OpenSSH Ed25519 & RSA-4096 key pairs and install them to remote `authorized_keys` in 1 click.
 * **📜 Command Palette & SQLite History:** Intelligent command search (`Ctrl+R`), persistent session history, and execution logs.
@@ -170,6 +172,20 @@ Explore detailed documentation in the [`docs/`](docs/) directory:
 * [Security, known_hosts & Cryptography](docs/SECURITY.md)
 * [Complete Keyboard Shortcuts Reference](docs/KEYBOARD_SHORTCUTS.md)
 * [Contribution Guidelines](CONTRIBUTING.md)
+
+---
+
+## 🧡 Support the Project
+
+If you love using **EvertySSH** and want to support its active development, new features, and the Everty ecosystem, consider supporting on **Boosty**:
+
+<p align="center">
+  <a href="https://boosty.to/vaali/donate">
+    <img src="https://img.shields.io/badge/Support%20Author%20on-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Support on Boosty" height="40" />
+  </a>
+</p>
+
+Every contribution fuels faster releases, new capabilities, and continuous improvements!
 
 ---
 

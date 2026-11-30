@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostConfig {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,13 +26,42 @@ pub struct HostConfig {
     pub default_command: Option<String>,
     #[serde(default)]
     pub env: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host: Option<JumpHostConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JumpHostConfig {
+    /// ID of a saved host in EvertySSH to use as bastion, if linked
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hostname: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(default)]
+    pub auth: AuthConfig,
+}
+
+impl Default for JumpHostConfig {
+    fn default() -> Self {
+        Self {
+            host_id: None,
+            hostname: String::new(),
+            port: 22,
+            username: String::new(),
+            auth: AuthConfig::default(),
+        }
+    }
 }
 
 fn default_port() -> u16 {
     22
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AuthConfig {
     Agent,
@@ -201,6 +230,7 @@ pub fn sample_hosts_document() -> HostsDocument {
                 auth: AuthConfig::Agent,
                 default_command: None,
                 env: HashMap::new(),
+                jump_host: None,
             },
             HostConfig {
                 secret_ref: None,
@@ -220,7 +250,62 @@ pub fn sample_hosts_document() -> HostsDocument {
                 },
                 default_command: Some("tmux attach || tmux".into()),
                 env: HashMap::new(),
+                jump_host: None,
             },
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_jump_host_config_toml_roundtrip() {
+        let host = HostConfig {
+            secret_ref: None,
+            id: "internal-db".into(),
+            name: "Internal Database".into(),
+            hostname: "10.0.1.5".into(),
+            port: 22,
+            username: "postgres".into(),
+            group: Some("Internal".into()),
+            tags: vec![],
+            badge_color: None,
+            auth: AuthConfig::Agent,
+            default_command: None,
+            env: HashMap::new(),
+            jump_host: Some(JumpHostConfig {
+                host_id: Some("prod-bastion".into()),
+                hostname: "bastion.example.com".into(),
+                port: 2222,
+                username: "jumpuser".into(),
+                auth: AuthConfig::Agent,
+            }),
+        };
+
+        let toml_str = toml::to_string(&host).expect("serialize host with jump_host");
+        assert!(toml_str.contains("jump_host"));
+        assert!(toml_str.contains("prod-bastion"));
+
+        let deserialized: HostConfig =
+            toml::from_str(&toml_str).expect("deserialize host with jump_host");
+        assert_eq!(host, deserialized);
+    }
+
+    #[test]
+    fn test_legacy_host_toml_without_jump_host() {
+        let legacy_toml = r#"
+id = "legacy-server"
+name = "Legacy Server"
+hostname = "1.2.3.4"
+port = 22
+username = "root"
+
+[auth]
+type = "agent"
+"#;
+        let host: HostConfig = toml::from_str(legacy_toml).expect("deserialize legacy host");
+        assert_eq!(host.jump_host, None);
     }
 }

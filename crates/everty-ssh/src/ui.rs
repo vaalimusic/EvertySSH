@@ -613,6 +613,8 @@ impl UiRenderer {
         let pad_x = term_x + 10.0;
         let pad_y = content_y + 6.0;
 
+        builder.push_clip(LogicalRect::from_xywh(term_x, content_y, term_w, content_h));
+
         let max_visible_rows = ((content_h - 12.0) / line_h).floor().max(1.0) as usize;
         let rows_to_render = tab.terminal.rows().min(max_visible_rows);
         let total_sb = tab.terminal.scrollback_len();
@@ -755,6 +757,8 @@ impl UiRenderer {
             let cursor_rect = LogicalRect::from_xywh(cursor_x, cursor_y + 1.0, 2.0, line_h - 2.0);
             builder.fill_rect(cursor_rect, Color::rgba(45, 212, 191, 230), 1.0);
         }
+
+        let _ = builder.pop_clip();
 
         // 3. Reconnect Banner at bottom (if disconnected)
         if !is_connected {
@@ -1746,7 +1750,14 @@ impl UiRenderer {
                         }
 
                         let max_sub_w = (sidebar_w - 130.0).max(30.0);
-                        let sub_str = format!("{}@{}:{}", host.username, host.hostname, host.port);
+                        let sub_str = if host.jump_host.is_some() {
+                            format!(
+                                "{}@{}:{} [🛡️ jump]",
+                                host.username, host.hostname, host.port
+                            )
+                        } else {
+                            format!("{}@{}:{}", host.username, host.hostname, host.port)
+                        };
                         let sub_layout = self.shape_clamped_cached(
                             &sub_str,
                             StyleId::Small,
@@ -2518,7 +2529,7 @@ impl UiRenderer {
             );
 
             let modal_w = 540.0f64.min(w - 40.0);
-            let modal_h = 480.0f64.min(h - 40.0);
+            let modal_h = 540.0f64.min(h - 40.0);
             let modal_x = (w - modal_w) / 2.0;
             let modal_y = (h - modal_h) / 2.0;
             let modal_rect = LogicalRect::from_xywh(modal_x, modal_y, modal_w, modal_h);
@@ -2833,6 +2844,199 @@ impl UiRenderer {
 
                 f_y += 38.0;
             }
+
+            // Jump Host (Bastion) Section
+            let jh_label = self.shape_cached(
+                tr(lang, "Jump Host (бастион):", "Jump Host (bastion):"),
+                StyleId::Small,
+                None,
+            );
+            builder.text(
+                LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                jh_label,
+                text_dim,
+            );
+
+            // Toggle button [✓ Включен / Выключен]
+            let is_jh_toggle_hover = app.hover == HoverTarget::ModalToggleJumpHost;
+            let toggle_rect = LogicalRect::from_xywh(modal_x + 160.0, f_y, 100.0, 28.0);
+            if m.use_jump_host {
+                builder.fill_rect(toggle_rect, Color::rgba(24, 52, 78, 255), 4.0);
+                builder.stroke_rect(toggle_rect, accent_mint, 1.2, 4.0);
+            } else if is_jh_toggle_hover {
+                builder.fill_rect(toggle_rect, Color::rgba(25, 41, 72, 255), 4.0);
+                builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
+            } else {
+                builder.fill_rect(toggle_rect, Color::rgba(20, 32, 58, 255), 4.0);
+                builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
+            }
+            let toggle_txt = if m.use_jump_host {
+                tr(lang, "✓ Включен", "✓ Enabled")
+            } else {
+                tr(lang, "Выключен", "Disabled")
+            };
+            let toggle_layout = self.shape_cached(toggle_txt, StyleId::Small, None);
+            builder.text(
+                LogicalPoint::new(modal_x + 172.0, f_y + 6.0),
+                toggle_layout,
+                if m.use_jump_host || is_jh_toggle_hover {
+                    accent_mint
+                } else {
+                    text_dim
+                },
+            );
+
+            if m.use_jump_host {
+                // Prev button [ ◀ ]
+                let is_prev_hover = app.hover == HoverTarget::ModalJumpHostPrev;
+                let prev_rect = LogicalRect::from_xywh(modal_x + 270.0, f_y, 30.0, 28.0);
+                builder.fill_rect(
+                    prev_rect,
+                    if is_prev_hover {
+                        card_hover_bg
+                    } else {
+                        Color::rgba(20, 32, 58, 255)
+                    },
+                    4.0,
+                );
+                builder.stroke_rect(
+                    prev_rect,
+                    if is_prev_hover {
+                        accent_mint
+                    } else {
+                        card_border
+                    },
+                    1.0,
+                    4.0,
+                );
+                let prev_layout = self.shape_cached("◀", StyleId::Small, None);
+                builder.text(
+                    LogicalPoint::new(modal_x + 280.0, f_y + 6.0),
+                    prev_layout,
+                    if is_prev_hover {
+                        accent_mint
+                    } else {
+                        text_main
+                    },
+                );
+
+                // Selector box showing currently selected jump host name or "Пользовательский..."
+                let sel_w = modal_w - 304.0 - 58.0;
+                let sel_rect = LogicalRect::from_xywh(modal_x + 304.0, f_y, sel_w, 28.0);
+                let is_next_hover = app.hover == HoverTarget::ModalJumpHostNext;
+                builder.fill_rect(
+                    sel_rect,
+                    if is_next_hover {
+                        card_hover_bg
+                    } else {
+                        Color::rgba(20, 32, 58, 255)
+                    },
+                    4.0,
+                );
+                builder.stroke_rect(
+                    sel_rect,
+                    if is_next_hover {
+                        accent_mint
+                    } else {
+                        card_border
+                    },
+                    1.0,
+                    4.0,
+                );
+
+                let sel_label = if let Some(ref hid) = m.jump_host_id {
+                    if let Some(sh) = app.hosts_doc.hosts.iter().find(|h| &h.id == hid) {
+                        format!("{} ({}@{}:{})", sh.name, sh.username, sh.hostname, sh.port)
+                    } else {
+                        tr(lang, "Пользовательский", "Custom").to_string()
+                    }
+                } else {
+                    tr(lang, "Пользовательский...", "Custom...").to_string()
+                };
+                let sel_layout = self.shape_clamped_cached(
+                    &sel_label,
+                    StyleId::Small,
+                    LogicalPx(sel_w - 12.0),
+                    1,
+                );
+                builder.text(
+                    LogicalPoint::new(modal_x + 310.0, f_y + 6.0),
+                    sel_layout,
+                    if is_next_hover {
+                        accent_mint
+                    } else {
+                        text_main
+                    },
+                );
+
+                // Next button [ ▶ ]
+                let next_rect = LogicalRect::from_xywh(modal_x + modal_w - 54.0, f_y, 30.0, 28.0);
+                builder.fill_rect(
+                    next_rect,
+                    if is_next_hover {
+                        card_hover_bg
+                    } else {
+                        Color::rgba(20, 32, 58, 255)
+                    },
+                    4.0,
+                );
+                builder.stroke_rect(
+                    next_rect,
+                    if is_next_hover {
+                        accent_mint
+                    } else {
+                        card_border
+                    },
+                    1.0,
+                    4.0,
+                );
+                let next_layout = self.shape_cached("▶", StyleId::Small, None);
+                builder.text(
+                    LogicalPoint::new(modal_x + modal_w - 44.0, f_y + 6.0),
+                    next_layout,
+                    if is_next_hover {
+                        accent_mint
+                    } else {
+                        text_main
+                    },
+                );
+
+                // If Custom is selected, show address input field
+                if m.jump_host_id.is_none() {
+                    f_y += 38.0;
+                    let custom_label = self.shape_cached(
+                        tr(lang, "Адрес бастиона:", "Bastion Address:"),
+                        StyleId::Small,
+                        None,
+                    );
+                    builder.text(
+                        LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                        custom_label,
+                        text_dim,
+                    );
+
+                    let is_cust_focused = m.active_field == 6;
+                    let is_cust_hover = app.hover == HoverTarget::ModalField(6);
+                    let cust_rect =
+                        LogicalRect::from_xywh(modal_x + 160.0, f_y, modal_w - 184.0, 30.0);
+                    self.draw_input_box(
+                        &mut builder,
+                        &m.jump_custom_addr,
+                        cust_rect,
+                        is_cust_focused,
+                        is_cust_hover,
+                        "user@bastion.example.com:22",
+                        false,
+                        app.caret_visible && is_cust_focused,
+                        accent_mint,
+                        card_border,
+                        text_main,
+                        text_muted,
+                    );
+                }
+            }
+
+            f_y += 38.0;
 
             if let Some(err) = &m.error_msg {
                 let err_layout = self.shape_cached(err, StyleId::Small, None);
@@ -4865,7 +5069,7 @@ impl UiRenderer {
                             text_dim,
                         );
 
-                        let author_name = "Arthur Valiev";
+                        let author_name = "Arthur Valiev • info@everty.ru";
                         let an_l = self.shape_cached(author_name, StyleId::SansBold, None);
                         builder.text(
                             LogicalPoint::new(modal_x + 82.0, author_y + 28.0),
@@ -4873,21 +5077,33 @@ impl UiRenderer {
                             text_main,
                         );
 
-                        // Ecosystem badge on right
-                        let badge_txt = "Everty Ecosystem";
-                        let bd_l = self.shape_cached(badge_txt, StyleId::Small, None);
+                        // Boosty Support button on right of author card
+                        let is_boosty_h = app.hover == HoverTarget::SettingsAboutLinkBoosty;
                         let bd_rect = LogicalRect::from_xywh(
-                            modal_x + modal_w - 165.0,
-                            author_y + 16.0,
-                            125.0,
-                            24.0,
+                            modal_x + modal_w - 180.0,
+                            author_y + 14.0,
+                            156.0,
+                            28.0,
                         );
-                        builder.fill_rect(bd_rect, Color::rgba(16, 185, 129, 25), 5.0);
-                        builder.stroke_rect(bd_rect, Color::rgba(52, 211, 153, 100), 1.0, 5.0);
+                        let bd_bg = if is_boosty_h {
+                            Color::rgba(249, 115, 22, 60)
+                        } else {
+                            Color::rgba(249, 115, 22, 25)
+                        };
+                        let bd_border = if is_boosty_h {
+                            Color::rgba(249, 115, 22, 255)
+                        } else {
+                            Color::rgba(249, 115, 22, 140)
+                        };
+                        builder.fill_rect(bd_rect, bd_bg, 6.0);
+                        builder.stroke_rect(bd_rect, bd_border, 1.2, 6.0);
+
+                        let bd_txt = tr(lang, "🧡 Поддержать", "🧡 Support (Boosty)");
+                        let bd_l = self.shape_cached(bd_txt, StyleId::Small, None);
                         builder.text(
-                            LogicalPoint::new(modal_x + modal_w - 153.0, author_y + 21.0),
+                            LogicalPoint::new(modal_x + modal_w - 168.0, author_y + 20.0),
                             bd_l,
-                            accent_emerald,
+                            Color::rgba(255, 255, 255, 255),
                         );
 
                         // 3. Links Section Title
@@ -4928,20 +5144,20 @@ impl UiRenderer {
                                 "@Everty_web",
                             ),
                             (
-                                HoverTarget::SettingsAboutLinkEmail,
-                                LogicalRect::from_xywh(c1_x, r2_y, c_w, c_h),
-                                ICON_EDIT_ID,
-                                Color::rgba(251, 191, 36, 255),
-                                "Email",
-                                "info@everty.ru",
-                            ),
-                            (
                                 HoverTarget::SettingsAboutLinkGithub,
-                                LogicalRect::from_xywh(c2_x, r2_y, c_w, c_h),
+                                LogicalRect::from_xywh(c1_x, r2_y, c_w, c_h),
                                 ICON_KEY_ID,
                                 Color::rgba(168, 85, 247, 255),
                                 "GitHub",
                                 "vaalimusic/EvertySSH",
+                            ),
+                            (
+                                HoverTarget::SettingsAboutLinkBoosty,
+                                LogicalRect::from_xywh(c2_x, r2_y, c_w, c_h),
+                                ICON_EDIT_ID,
+                                Color::rgba(249, 115, 22, 255),
+                                tr(lang, "🧡 Boosty Donate", "🧡 Boosty Donate"),
+                                "boosty.to/vaali/donate",
                             ),
                         ];
 
