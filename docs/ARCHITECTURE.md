@@ -25,13 +25,17 @@ EvertySSH/
 │       ├── src/
 │       │   ├── main.rs         # Event loop (Winit + Softbuffer)
 │       │   ├── app.rs          # Application state & hit-testing reactor
-│       │   ├── app/            # Sessions, settings, history, dialogs and regression tests
+│       │   ├── app/            # Sessions, files (SFTP/FTP), settings, history, dialogs and tests
 │       │   ├── config_store.rs # Atomic configuration and credential migration
 │       │   ├── secrets.rs      # Injectable OS credential store
 │       │   ├── backup.rs       # Authenticated password-encrypted backups
 │       │   ├── paste.rs        # Paste normalization and bracket encoding
 │       │   ├── ui.rs           # Frame compositing & widget rendering
+│       │   ├── ui_files.rs     # Native EvertyUI SFTP/FTP File Manager renderer
 │       │   ├── ssh.rs          # Tokio async SSH worker & known_hosts
+│       │   ├── sftp.rs         # Pipelined async SFTP v3 client over russh
+│       │   ├── ftp.rs          # Async FTP client (EPSV/PASV, MLSD/LIST, streaming)
+│       │   ├── transfer.rs     # Unified background file transfer & live-edit worker
 │       │   ├── terminal.rs     # VT100 / ANSI escape state machine
 │       │   ├── db.rs           # SQLite history database
 │       │   ├── config.rs       # TOML configuration & master password

@@ -8,6 +8,7 @@ fn tab(id: &str) -> SessionTab {
         username: "test".into(),
         terminal: Terminal::new(80, 24, 100),
         handle: None,
+        file_manager: None,
         status: "test".into(),
         host_id: None,
         host_config: None,

@@ -21,3 +21,5 @@ hosts.toml
 *.swo
 .DS_Store
 Thumbs.db
+
+dist/

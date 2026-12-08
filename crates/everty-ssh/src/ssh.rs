@@ -227,6 +227,11 @@ pub struct SshSessionHandle {
     pub input_tx: mpsc::Sender<Vec<u8>>,
     pub resize_tx: tokio::sync::watch::Sender<(u32, u32)>,
     pub is_connected: Arc<parking_lot::RwLock<bool>>,
+    sftp_open_tx: Option<
+        mpsc::Sender<
+            tokio::sync::oneshot::Sender<Result<russh::Channel<russh::client::Msg>, String>>,
+        >,
+    >,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -250,6 +255,7 @@ impl SshSessionHandle {
                 input_tx,
                 resize_tx,
                 is_connected: Arc::new(parking_lot::RwLock::new(true)),
+                sftp_open_tx: None,
                 shutdown_tx: None,
             },
             input_rx,
@@ -267,6 +273,30 @@ impl SshSessionHandle {
         self.resize_tx
             .send((cols, rows))
             .map_err(|e| format!("Failed to send resize to SSH channel: {e}"))
+    }
+
+    pub async fn open_sftp_channel(&self) -> Result<russh::Channel<russh::client::Msg>, String> {
+        let tx = self
+            .sftp_open_tx
+            .as_ref()
+            .ok_or_else(|| "SSH сессия не поддерживает открытие SFTP канала".to_string())?;
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        tx.send(reply_tx)
+            .await
+            .map_err(|_| "SSH соединение уже закрыто".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "SSH соединение было разорвано при открытии SFTP".to_string())?
+    }
+
+    pub fn clone_sftp_opener(
+        &self,
+    ) -> Option<
+        mpsc::Sender<
+            tokio::sync::oneshot::Sender<Result<russh::Channel<russh::client::Msg>, String>>,
+        >,
+    > {
+        self.sftp_open_tx.clone()
     }
 }
 
@@ -363,19 +393,23 @@ async fn authenticate_client(
     Ok(())
 }
 
-async fn connect_ssh_with_path(
-    host: HostConfig,
-    session_id: String,
-    initial_cols: u32,
-    initial_rows: u32,
+pub async fn establish_ssh_session(
+    host: &HostConfig,
+    session_id: &str,
     event_tx: Sender<AppEvent>,
     known_hosts_path: PathBuf,
-) -> Result<SshSessionHandle, String> {
+) -> Result<
+    (
+        client::Handle<SshClientHandler>,
+        Option<client::Handle<SshClientHandler>>,
+    ),
+    String,
+> {
     let config = Arc::new(client::Config::default());
     let addr = format!("{}:{}", host.hostname, host.port);
 
     // 1. Connection (Direct or via Jump Host / Bastion)
-    let (mut session, _jump_session) = if let Some(jump) = &host.jump_host {
+    let (mut session, jump_session) = if let Some(jump) = &host.jump_host {
         let jump_addr = format!("{}:{}", jump.hostname, jump.port);
         let (jump_waiting, jump_paused) = tokio::sync::watch::channel(false);
         let jump_handler = SshClientHandler {
@@ -415,7 +449,7 @@ async fn connect_ssh_with_path(
 
         let (waiting_for_key, paused) = tokio::sync::watch::channel(false);
         let handler = SshClientHandler {
-            session_id: session_id.clone(),
+            session_id: session_id.to_string(),
             host: host.hostname.clone(),
             port: host.port,
             event_tx: event_tx.clone(),
@@ -438,7 +472,7 @@ async fn connect_ssh_with_path(
     } else {
         let (waiting_for_key, paused) = tokio::sync::watch::channel(false);
         let handler = SshClientHandler {
-            session_id: session_id.clone(),
+            session_id: session_id.to_string(),
             host: host.hostname.clone(),
             port: host.port,
             event_tx: event_tx.clone(),
@@ -460,6 +494,20 @@ async fn connect_ssh_with_path(
 
     // 2. Authentication with 30s timeout
     authenticate_client(&mut session, &host.username, &host.auth, &addr).await?;
+    Ok((session, jump_session))
+}
+
+async fn connect_ssh_with_path(
+    host: HostConfig,
+    session_id: String,
+    initial_cols: u32,
+    initial_rows: u32,
+    event_tx: Sender<AppEvent>,
+    known_hosts_path: PathBuf,
+) -> Result<SshSessionHandle, String> {
+    let addr = format!("{}:{}", host.hostname, host.port);
+    let (session, _jump_session) =
+        establish_ssh_session(&host, &session_id, event_tx.clone(), known_hosts_path).await?;
 
     // 3. Open session channel + PTY + Shell with 15s timeout
     let channel_fut = async {
@@ -501,6 +549,9 @@ async fn connect_ssh_with_path(
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(128);
     let (resize_tx, mut resize_rx) =
         tokio::sync::watch::channel::<(u32, u32)>((initial_cols, initial_rows));
+    let (sftp_open_tx, mut sftp_open_rx) = mpsc::channel::<
+        tokio::sync::oneshot::Sender<Result<russh::Channel<russh::client::Msg>, String>>,
+    >(16);
     let is_connected = Arc::new(parking_lot::RwLock::new(true));
     let is_connected_clone = is_connected.clone();
 
@@ -508,12 +559,21 @@ async fn connect_ssh_with_path(
     let runner_id = session_id.clone();
     // Keep the authenticated connection alive until its channel is closed.
     tokio::spawn(async move {
-        let _session = session;
+        let session = session;
         let _jump = _jump_session;
         let mut error = None;
         loop {
             tokio::select! {
                 _ = &mut shutdown_rx => break,
+                req = sftp_open_rx.recv() => {
+                    if let Some(reply_tx) = req {
+                        let res = session
+                            .channel_open_session()
+                            .await
+                            .map_err(|e| format!("Не удалось открыть SFTP канал: {e}"));
+                        let _ = reply_tx.send(res);
+                    }
+                }
                 input = input_rx.recv() => {
                     let Some(data) = input else { break; };
                     if let Err(e) = channel.data(&data[..]).await { error = Some(e.to_string()); break; }
@@ -556,6 +616,7 @@ async fn connect_ssh_with_path(
         input_tx,
         resize_tx,
         is_connected,
+        sftp_open_tx: Some(sftp_open_tx),
         shutdown_tx: Some(shutdown_tx),
     })
 }

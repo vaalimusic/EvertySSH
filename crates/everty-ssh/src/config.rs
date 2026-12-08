@@ -4,6 +4,32 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HostProtocol {
+    #[default]
+    Ssh,
+    Sftp,
+    Ftp,
+}
+
+impl HostProtocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Ssh | Self::Sftp => 22,
+            Self::Ftp => 21,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ssh => "SSH",
+            Self::Sftp => "SFTP",
+            Self::Ftp => "FTP",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostConfig {
     pub id: String,
@@ -14,6 +40,8 @@ pub struct HostConfig {
     #[serde(default = "default_port")]
     pub port: u16,
     pub username: String,
+    #[serde(default)]
+    pub protocol: HostProtocol,
     #[serde(default)]
     pub group: Option<String>,
     #[serde(default)]
@@ -28,6 +56,8 @@ pub struct HostConfig {
     pub env: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_host: Option<JumpHostConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -224,6 +254,7 @@ pub fn sample_hosts_document() -> HostsDocument {
                 hostname: "127.0.0.1".into(),
                 port: 22,
                 username: "root".into(),
+                protocol: HostProtocol::Ssh,
                 group: Some("Development".into()),
                 tags: vec!["local".into(), "docker".into()],
                 badge_color: Some("#10b981".into()),
@@ -231,6 +262,7 @@ pub fn sample_hosts_document() -> HostsDocument {
                 default_command: None,
                 env: HashMap::new(),
                 jump_host: None,
+                bookmarks: vec![],
             },
             HostConfig {
                 secret_ref: None,
@@ -239,6 +271,7 @@ pub fn sample_hosts_document() -> HostsDocument {
                 hostname: "web01.example.com".into(),
                 port: 2222,
                 username: "deploy".into(),
+                protocol: HostProtocol::Ssh,
                 group: Some("Production".into()),
                 tags: vec!["prod".into(), "nginx".into()],
                 badge_color: Some("#ef4444".into()),
@@ -251,9 +284,147 @@ pub fn sample_hosts_document() -> HostsDocument {
                 default_command: Some("tmux attach || tmux".into()),
                 env: HashMap::new(),
                 jump_host: None,
+                bookmarks: vec![],
             },
         ],
     }
+}
+
+/// Parses standard OpenSSH `~/.ssh/config` content into EvertySSH `HostConfig` entries.
+/// Wildcard patterns (`*`, `?`, `!`) are skipped cleanly.
+pub fn parse_ssh_config(content: &str) -> Vec<HostConfig> {
+    struct Entry {
+        aliases: Vec<String>,
+        hostname: Option<String>,
+        port: Option<u16>,
+        user: Option<String>,
+        identity_file: Option<PathBuf>,
+        proxy_jump: Option<String>,
+    }
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut current: Option<Entry> = None;
+
+    for raw_line in content.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (key, val) = if let Some((k, v)) = line.split_once('=') {
+            (k.trim().to_ascii_lowercase(), v.trim())
+        } else if let Some((k, v)) = line.split_once(char::is_whitespace) {
+            (k.trim().to_ascii_lowercase(), v.trim())
+        } else {
+            continue;
+        };
+        let val = val.trim_matches('"').trim_matches('\'');
+
+        if key == "host" {
+            if let Some(prev) = current.take() {
+                entries.push(prev);
+            }
+            let aliases: Vec<String> = val
+                .split_whitespace()
+                .filter(|a| !a.contains('*') && !a.contains('?') && !a.starts_with('!'))
+                .map(|s| s.to_string())
+                .collect();
+            if !aliases.is_empty() {
+                current = Some(Entry {
+                    aliases,
+                    hostname: None,
+                    port: None,
+                    user: None,
+                    identity_file: None,
+                    proxy_jump: None,
+                });
+            }
+            continue;
+        }
+
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+        match key.as_str() {
+            "hostname" if entry.hostname.is_none() => entry.hostname = Some(val.to_string()),
+            "port" if entry.port.is_none() => entry.port = val.parse::<u16>().ok(),
+            "user" if entry.user.is_none() => entry.user = Some(val.to_string()),
+            "identityfile" if entry.identity_file.is_none() => {
+                let p = if let Some(rest) = val.strip_prefix("~/") {
+                    dirs::home_dir()
+                        .map(|h| h.join(rest))
+                        .unwrap_or_else(|| PathBuf::from(val))
+                } else {
+                    PathBuf::from(val)
+                };
+                entry.identity_file = Some(p);
+            }
+            "proxyjump" if entry.proxy_jump.is_none() && !val.eq_ignore_ascii_case("none") => {
+                entry.proxy_jump = Some(val.to_string());
+            }
+            _ => {}
+        }
+    }
+    if let Some(prev) = current.take() {
+        entries.push(prev);
+    }
+
+    let default_user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "root".into());
+
+    let mut result = Vec::new();
+    for entry in entries {
+        for alias in entry.aliases {
+            let hostname = entry.hostname.clone().unwrap_or_else(|| alias.clone());
+            if hostname.is_empty() {
+                continue;
+            }
+            let auth = match &entry.identity_file {
+                Some(path) => AuthConfig::Key {
+                    path: path.clone(),
+                    passphrase: None,
+                },
+                None => AuthConfig::Agent,
+            };
+            let jump_host = entry.proxy_jump.as_ref().map(|pj| {
+                let first_hop = pj.split(',').next().unwrap_or(pj).trim();
+                let (u, rest) = match first_hop.split_once('@') {
+                    Some((u, r)) => (u.to_string(), r),
+                    None => (default_user.clone(), first_hop),
+                };
+                let (h, p) = match rest.split_once(':') {
+                    Some((h, port_s)) => (h.to_string(), port_s.parse::<u16>().unwrap_or(22)),
+                    None => (rest.to_string(), 22),
+                };
+                JumpHostConfig {
+                    host_id: None,
+                    hostname: h,
+                    port: p,
+                    username: u,
+                    auth: AuthConfig::Agent,
+                }
+            });
+
+            result.push(HostConfig {
+                id: format!("sshcfg-{}", uuid::Uuid::new_v4()),
+                secret_ref: None,
+                name: alias,
+                hostname,
+                port: entry.port.unwrap_or(22),
+                username: entry.user.clone().unwrap_or_else(|| default_user.clone()),
+                protocol: HostProtocol::Ssh,
+                group: Some("SSH Config".into()),
+                tags: vec!["ssh-config".into()],
+                badge_color: Some("#2dd4bf".into()),
+                auth,
+                default_command: None,
+                env: HashMap::new(),
+                jump_host,
+                bookmarks: vec![],
+            });
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -269,6 +440,7 @@ mod tests {
             hostname: "10.0.1.5".into(),
             port: 22,
             username: "postgres".into(),
+            protocol: HostProtocol::Ssh,
             group: Some("Internal".into()),
             tags: vec![],
             badge_color: None,
@@ -282,6 +454,7 @@ mod tests {
                 username: "jumpuser".into(),
                 auth: AuthConfig::Agent,
             }),
+            bookmarks: vec!["/var/log".into(), "/etc/nginx".into()],
         };
 
         let toml_str = toml::to_string(&host).expect("serialize host with jump_host");
@@ -307,5 +480,56 @@ type = "agent"
 "#;
         let host: HostConfig = toml::from_str(legacy_toml).expect("deserialize legacy host");
         assert_eq!(host.jump_host, None);
+        assert_eq!(host.protocol, HostProtocol::Ssh);
+    }
+
+    #[test]
+    fn test_host_protocol_toml_roundtrip() {
+        for proto in [HostProtocol::Ssh, HostProtocol::Sftp, HostProtocol::Ftp] {
+            let mut host = sample_hosts_document().hosts.remove(0);
+            host.protocol = proto;
+            host.port = proto.default_port();
+            let s = toml::to_string(&host).unwrap();
+            let back: HostConfig = toml::from_str(&s).unwrap();
+            assert_eq!(back.protocol, proto);
+            assert_eq!(back.port, proto.default_port());
+        }
+    }
+
+    #[test]
+    fn test_parse_ssh_config_imports_hosts_and_skips_wildcards() {
+        let cfg = r#"
+# Global defaults (must be skipped)
+Host *
+    ServerAliveInterval 60
+
+Host prod-api
+    HostName 10.0.1.25
+    User deploy
+    Port 2222
+    IdentityFile ~/.ssh/id_prod
+    ProxyJump admin@bastion.corp:2200
+
+Host staging-web
+    HostName staging.example.com
+    User ubuntu
+"#;
+        let hosts = parse_ssh_config(cfg);
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0].name, "prod-api");
+        assert_eq!(hosts[0].hostname, "10.0.1.25");
+        assert_eq!(hosts[0].port, 2222);
+        assert_eq!(hosts[0].username, "deploy");
+        assert!(matches!(hosts[0].auth, AuthConfig::Key { .. }));
+        let jh = hosts[0].jump_host.as_ref().unwrap();
+        assert_eq!(jh.hostname, "bastion.corp");
+        assert_eq!(jh.port, 2200);
+        assert_eq!(jh.username, "admin");
+
+        assert_eq!(hosts[1].name, "staging-web");
+        assert_eq!(hosts[1].hostname, "staging.example.com");
+        assert_eq!(hosts[1].port, 22);
+        assert_eq!(hosts[1].username, "ubuntu");
+        assert_eq!(hosts[1].auth, AuthConfig::Agent);
     }
 }

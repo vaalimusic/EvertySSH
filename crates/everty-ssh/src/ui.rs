@@ -18,20 +18,32 @@ const LOGO_ICON_ID: IconId = IconId(1);
 const LOGO_SMALL_ICON_ID: IconId = IconId(2);
 const ICON_CONNECT_ID: IconId = IconId(10);
 const ICON_KEY_ID: IconId = IconId(11);
-const ICON_EDIT_ID: IconId = IconId(12);
-const ICON_CLOSE_ID: IconId = IconId(13);
+pub(crate) const ICON_EDIT_ID: IconId = IconId(12);
+pub(crate) const ICON_CLOSE_ID: IconId = IconId(13);
 const ICON_COPY_ID: IconId = IconId(14);
 const ICON_SEARCH_ID: IconId = IconId(15);
 const ICON_PLUS_ID: IconId = IconId(16);
 const ICON_SETTINGS_ID: IconId = IconId(17);
 const ICON_LOCK_ID: IconId = IconId(18);
-const ICON_ALERT_ID: IconId = IconId(19);
-const ICON_REFRESH_ID: IconId = IconId(20);
+pub(crate) const ICON_ALERT_ID: IconId = IconId(19);
+pub(crate) const ICON_REFRESH_ID: IconId = IconId(20);
 const ICON_SPLIT_ID: IconId = IconId(21);
-const ICON_UP_ID: IconId = IconId(22);
+pub(crate) const ICON_UP_ID: IconId = IconId(22);
 const ICON_DOWN_ID: IconId = IconId(23);
-const ICON_EYE_ID: IconId = IconId(24);
-const ICON_EYE_OFF_ID: IconId = IconId(25);
+pub(crate) const ICON_EYE_ID: IconId = IconId(24);
+pub(crate) const ICON_EYE_OFF_ID: IconId = IconId(25);
+pub(crate) const ICON_FOLDER_ID: IconId = IconId(26);
+pub(crate) const ICON_FILE_ID: IconId = IconId(27);
+pub(crate) const ICON_UPLOAD_ID: IconId = IconId(28);
+pub(crate) const ICON_DOWNLOAD_ID: IconId = IconId(29);
+pub(crate) const ICON_FOLDER_PLUS_ID: IconId = IconId(30);
+pub(crate) const ICON_TRASH_ID: IconId = IconId(31);
+pub(crate) const ICON_LEFT_ID: IconId = IconId(32);
+pub(crate) const ICON_RIGHT_ID: IconId = IconId(33);
+pub(crate) const ICON_HOME_ID: IconId = IconId(34);
+pub(crate) const ICON_LINK_ID: IconId = IconId(35);
+pub(crate) const ICON_STAR_ID: IconId = IconId(36);
+pub(crate) const ICON_TERM_ID: IconId = IconId(37);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StyleId {
@@ -485,8 +497,9 @@ impl UiRenderer {
                 (QuickActionCmd::Ports, 92.0),
             ];
 
+            let right_reserved = if term_w >= 390.0 { 256.0 } else { 180.0 };
             for (cmd, pw) in pills {
-                if px + pw + 6.0 > term_x + term_w - 180.0 {
+                if px + pw + 6.0 > term_x + term_w - right_reserved {
                     break;
                 }
                 let pill_rect = LogicalRect::from_xywh(px, term_y + 4.0, pw, 22.0);
@@ -515,7 +528,40 @@ impl UiRenderer {
                 px += pw + 6.0;
             }
 
-            // Right-aligned actions: Search (Ctrl+F) and Split View
+            // Right-aligned actions: SFTP, Search (Ctrl+F), and Split View
+            if term_w >= 390.0 {
+                let sftp_rect =
+                    LogicalRect::from_xywh(term_x + term_w - 246.0, term_y + 4.0, 70.0, 22.0);
+                let is_sftp_hover = app.hover == HoverTarget::TerminalOpenSftp;
+                let sf_bg = if is_sftp_hover {
+                    Color::rgba(56, 189, 248, 235)
+                } else {
+                    Color::rgba(16, 36, 62, 225)
+                };
+                let sf_color = if is_sftp_hover {
+                    Color::rgba(8, 13, 25, 255)
+                } else {
+                    Color::rgba(56, 189, 248, 255)
+                };
+                builder.fill_rect(sftp_rect, sf_bg, 4.0);
+                builder.stroke_rect(
+                    sftp_rect,
+                    Color::rgba(56, 189, 248, if is_sftp_hover { 255 } else { 140 }),
+                    1.0,
+                    4.0,
+                );
+                builder.icon(
+                    ICON_FOLDER_ID,
+                    LogicalRect::from_xywh(term_x + term_w - 240.0, term_y + 8.0, 14.0, 14.0),
+                    sf_color,
+                );
+                let sf_txt = self.shape_cached("SFTP", StyleId::Small, None);
+                builder.text(
+                    LogicalPoint::new(term_x + term_w - 222.0, term_y + 7.5),
+                    sf_txt,
+                    sf_color,
+                );
+            }
             if term_w >= 320.0 {
                 let search_btn_w = 80.0;
                 let search_rect = LogicalRect::from_xywh(
@@ -1169,6 +1215,54 @@ impl UiRenderer {
         // 16. Eye Off (Hide Password)
         let eye_off_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>"#;
         let _ = renderer.register_svg_icon(ICON_EYE_OFF_ID, eye_off_svg);
+
+        // 17. Folder Icon (SFTP / FTP)
+        let folder_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_FOLDER_ID, folder_svg);
+
+        // 18. File Icon
+        let file_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_FILE_ID, file_svg);
+
+        // 19. Upload Icon
+        let upload_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_UPLOAD_ID, upload_svg);
+
+        // 20. Download Icon
+        let download_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_DOWNLOAD_ID, download_svg);
+
+        // 21. Folder Plus Icon
+        let folder_plus_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_FOLDER_PLUS_ID, folder_plus_svg);
+
+        // 22. Trash Icon
+        let trash_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_TRASH_ID, trash_svg);
+
+        // 23. Chevron Left
+        let left_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_LEFT_ID, left_svg);
+
+        // 24. Chevron Right
+        let right_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_RIGHT_ID, right_svg);
+
+        // 25. Home Icon
+        let home_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_HOME_ID, home_svg);
+
+        // 26. Symlink Icon
+        let link_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_LINK_ID, link_svg);
+
+        // 27. Bookmark Star Icon
+        let star_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_STAR_ID, star_svg);
+
+        // 28. Terminal Prompt Icon (>_)
+        let term_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>"#;
+        let _ = renderer.register_svg_icon(ICON_TERM_ID, term_svg);
     }
 
     pub fn render_frame(
@@ -1365,7 +1459,19 @@ impl UiRenderer {
                     text_dim
                 },
             );
-            let search_hint_text = tr(lang, "Ctrl+R Команды", "Ctrl+R Commands");
+            let search_hint_text = tr(
+                lang,
+                if cfg!(target_os = "macos") {
+                    "⌘R Команды"
+                } else {
+                    "Ctrl+R Команды"
+                },
+                if cfg!(target_os = "macos") {
+                    "⌘R Commands"
+                } else {
+                    "Ctrl+R Commands"
+                },
+            );
             let search_hint = self.shape_cached(search_hint_text, StyleId::Small, None);
             builder.text(
                 LogicalPoint::new(search_btn_x + 32.0, 14.0),
@@ -1661,8 +1767,20 @@ impl UiRenderer {
                     let sub_text = self.shape_cached(sub_msg, StyleId::Small, None);
                     builder.text(LogicalPoint::new(20.0, empty_y + 22.0), sub_text, text_dim);
                 } else {
-                    let mut item_y = content_y_start + 42.0;
+                    let list_top = content_y_start + 42.0;
+                    let list_h = (header_h + body_h - list_top).max(20.0);
+                    builder.push_clip(LogicalRect::from_xywh(
+                        0.0,
+                        list_top,
+                        sidebar_w - 2.0,
+                        list_h,
+                    ));
+                    let mut item_y = list_top - app.sidebar_scroll_offset;
                     for &(host_idx, host) in &filtered {
+                        if item_y + 64.0 < list_top || item_y > list_top + list_h {
+                            item_y += 64.0;
+                            continue;
+                        }
                         let is_card_hover = app.hover == HoverTarget::HostCard(host_idx)
                             || app.hover == HoverTarget::HostConnect(host_idx)
                             || app.hover == HoverTarget::HostDeployKey(host_idx)
@@ -1750,13 +1868,21 @@ impl UiRenderer {
                         }
 
                         let max_sub_w = (sidebar_w - 130.0).max(30.0);
+                        let proto_tag = match host.protocol {
+                            crate::config::HostProtocol::Ssh => "",
+                            crate::config::HostProtocol::Sftp => "[SFTP] ",
+                            crate::config::HostProtocol::Ftp => "[FTP] ",
+                        };
                         let sub_str = if host.jump_host.is_some() {
                             format!(
-                                "{}@{}:{} [🛡️ jump]",
+                                "{proto_tag}{}@{}:{} [🛡️ jump]",
                                 host.username, host.hostname, host.port
                             )
                         } else {
-                            format!("{}@{}:{}", host.username, host.hostname, host.port)
+                            format!(
+                                "{proto_tag}{}@{}:{}",
+                                host.username, host.hostname, host.port
+                            )
                         };
                         let sub_layout = self.shape_clamped_cached(
                             &sub_str,
@@ -1912,11 +2038,23 @@ impl UiRenderer {
 
                         item_y += 64.0;
                     }
+                    let _ = builder.pop_clip();
                 }
             }
             SidebarTab::Sessions => {
-                let mut item_y = content_y_start;
-                for (sess_idx, sess) in app.recent_sessions.iter().take(12).enumerate() {
+                let list_h = (header_h + body_h - content_y_start).max(20.0);
+                builder.push_clip(LogicalRect::from_xywh(
+                    0.0,
+                    content_y_start,
+                    sidebar_w - 2.0,
+                    list_h,
+                ));
+                let mut item_y = content_y_start - app.sidebar_scroll_offset;
+                for (sess_idx, sess) in app.recent_sessions.iter().enumerate() {
+                    if item_y + 54.0 < content_y_start || item_y > content_y_start + list_h {
+                        item_y += 54.0;
+                        continue;
+                    }
                     let is_hover = app.hover == HoverTarget::SessionCard(sess_idx);
                     let item_rect = LogicalRect::from_xywh(10.0, item_y, sidebar_w - 20.0, 48.0);
 
@@ -1960,6 +2098,7 @@ impl UiRenderer {
 
                     item_y += 54.0;
                 }
+                let _ = builder.pop_clip();
             }
             SidebarTab::Commands => {
                 let is_cmd_focused = app.focused_input == Some(InputFieldId::CommandSearch);
@@ -1981,8 +2120,20 @@ impl UiRenderer {
                     text_muted,
                 );
 
-                let mut item_y = content_y_start + 40.0;
-                for (cmd_idx, cmd) in app.command_search_results.iter().take(15).enumerate() {
+                let list_top = content_y_start + 40.0;
+                let list_h = (header_h + body_h - list_top).max(20.0);
+                builder.push_clip(LogicalRect::from_xywh(
+                    0.0,
+                    list_top,
+                    sidebar_w - 2.0,
+                    list_h,
+                ));
+                let mut item_y = list_top - app.sidebar_scroll_offset;
+                for (cmd_idx, cmd) in app.command_search_results.iter().enumerate() {
+                    if item_y + 44.0 < list_top || item_y > list_top + list_h {
+                        item_y += 44.0;
+                        continue;
+                    }
                     let is_hover = app.hover == HoverTarget::CommandItem(cmd_idx);
                     let cmd_rect = LogicalRect::from_xywh(10.0, item_y, sidebar_w - 20.0, 38.0);
 
@@ -2035,6 +2186,7 @@ impl UiRenderer {
 
                     item_y += 44.0;
                 }
+                let _ = builder.pop_clip();
             }
             SidebarTab::Snippets => {
                 // Top action bar: Search box + Add Button
@@ -2090,8 +2242,20 @@ impl UiRenderer {
                     );
                 }
 
-                let mut item_y = content_y_start + 42.0;
+                let list_top = content_y_start + 42.0;
+                let list_h = (header_h + body_h - list_top).max(20.0);
+                builder.push_clip(LogicalRect::from_xywh(
+                    0.0,
+                    list_top,
+                    sidebar_w - 2.0,
+                    list_h,
+                ));
+                let mut item_y = list_top - app.sidebar_scroll_offset;
                 for (snip_idx, snip) in app.snippets.iter().enumerate() {
+                    if item_y + 62.0 < list_top || item_y > list_top + list_h {
+                        item_y += 62.0;
+                        continue;
+                    }
                     let is_card_hover = app.hover == HoverTarget::SnippetItem(snip_idx);
                     let is_run_hover = app.hover == HoverTarget::SnippetRun(snip_idx);
                     let is_copy_hover = app.hover == HoverTarget::SnippetCopy(snip_idx);
@@ -2262,6 +2426,7 @@ impl UiRenderer {
 
                     item_y += 62.0;
                 }
+                let _ = builder.pop_clip();
             }
         }
 
@@ -2287,19 +2452,38 @@ impl UiRenderer {
                     );
 
                     // Left panel (active tab)
-                    self.render_single_terminal(
-                        &mut builder,
-                        app,
-                        app.active_tab,
-                        tab,
-                        true,
-                        rect_left,
-                        accent_mint,
-                        card_border,
-                        text_main,
-                        text_muted,
-                        bg_app,
-                    );
+                    if let Some(fm) = &tab.file_manager {
+                        self.render_file_manager(
+                            &mut builder,
+                            app,
+                            app.active_tab,
+                            tab,
+                            fm,
+                            true,
+                            rect_left,
+                            accent_mint,
+                            accent_emerald,
+                            card_border,
+                            text_main,
+                            text_dim,
+                            text_muted,
+                            bg_app,
+                        );
+                    } else {
+                        self.render_single_terminal(
+                            &mut builder,
+                            app,
+                            app.active_tab,
+                            tab,
+                            true,
+                            rect_left,
+                            accent_mint,
+                            card_border,
+                            text_main,
+                            text_muted,
+                            bg_app,
+                        );
+                    }
 
                     // Vertical divider (clean 2px line)
                     let divider_rect =
@@ -2308,19 +2492,38 @@ impl UiRenderer {
 
                     // Right panel (split tab)
                     let split_tab = &app.tabs[split_idx];
-                    self.render_single_terminal(
-                        &mut builder,
-                        app,
-                        split_idx,
-                        split_tab,
-                        false,
-                        rect_right,
-                        accent_mint,
-                        card_border,
-                        text_main,
-                        text_muted,
-                        bg_app,
-                    );
+                    if let Some(fm) = &split_tab.file_manager {
+                        self.render_file_manager(
+                            &mut builder,
+                            app,
+                            split_idx,
+                            split_tab,
+                            fm,
+                            false,
+                            rect_right,
+                            accent_mint,
+                            accent_emerald,
+                            card_border,
+                            text_main,
+                            text_dim,
+                            text_muted,
+                            bg_app,
+                        );
+                    } else {
+                        self.render_single_terminal(
+                            &mut builder,
+                            app,
+                            split_idx,
+                            split_tab,
+                            false,
+                            rect_right,
+                            accent_mint,
+                            card_border,
+                            text_main,
+                            text_muted,
+                            bg_app,
+                        );
+                    }
 
                     // Dedicated Close Split button on the top-right of the split pane
                     let is_sc_hover = app.hover == HoverTarget::TerminalSplitClose;
@@ -2350,6 +2553,23 @@ impl UiRenderer {
                         LogicalRect::from_xywh(sc_x + 5.0, sc_y + 4.0, 14.0, 14.0),
                         text_main,
                     );
+                } else if let Some(fm) = &tab.file_manager {
+                    self.render_file_manager(
+                        &mut builder,
+                        app,
+                        app.active_tab,
+                        tab,
+                        fm,
+                        true,
+                        term_rect,
+                        accent_mint,
+                        accent_emerald,
+                        card_border,
+                        text_main,
+                        text_dim,
+                        text_muted,
+                        bg_app,
+                    );
                 } else {
                     self.render_single_terminal(
                         &mut builder,
@@ -2365,6 +2585,23 @@ impl UiRenderer {
                         bg_app,
                     );
                 }
+            } else if let Some(fm) = &tab.file_manager {
+                self.render_file_manager(
+                    &mut builder,
+                    app,
+                    app.active_tab,
+                    tab,
+                    fm,
+                    true,
+                    term_rect,
+                    accent_mint,
+                    accent_emerald,
+                    card_border,
+                    text_main,
+                    text_dim,
+                    text_muted,
+                    bg_app,
+                );
             } else {
                 self.render_single_terminal(
                     &mut builder,
@@ -2491,18 +2728,42 @@ impl UiRenderer {
                 ),
                 tr(
                     lang,
-                    "• Нажмите Ctrl+N чтобы добавить новый SSH сервер",
-                    "• Press Ctrl+N to add a new SSH server",
+                    if cfg!(target_os = "macos") {
+                        "• Нажмите ⌘N чтобы добавить новый SSH сервер"
+                    } else {
+                        "• Нажмите Ctrl+N чтобы добавить новый SSH сервер"
+                    },
+                    if cfg!(target_os = "macos") {
+                        "• Press ⌘N to add a new SSH server"
+                    } else {
+                        "• Press Ctrl+N to add a new SSH server"
+                    },
                 ),
                 tr(
                     lang,
-                    "• Нажмите Ctrl+R для умного поиска по истории команд",
-                    "• Press Ctrl+R for smart command history search",
+                    if cfg!(target_os = "macos") {
+                        "• Нажмите ⌘R для умного поиска по истории команд"
+                    } else {
+                        "• Нажмите Ctrl+R для умного поиска по истории команд"
+                    },
+                    if cfg!(target_os = "macos") {
+                        "• Press ⌘R for smart command history search"
+                    } else {
+                        "• Press Ctrl+R for smart command history search"
+                    },
                 ),
                 tr(
                     lang,
-                    "• Вставка в терминал: Ctrl+V или Shift+Insert",
-                    "• Paste into terminal: Ctrl+V or Shift+Insert",
+                    if cfg!(target_os = "macos") {
+                        "• Вставка в терминал: ⌘V или Shift+Insert"
+                    } else {
+                        "• Вставка в терминал: Ctrl+V или Shift+Insert"
+                    },
+                    if cfg!(target_os = "macos") {
+                        "• Paste into terminal: ⌘V or Shift+Insert"
+                    } else {
+                        "• Paste into terminal: Ctrl+V or Shift+Insert"
+                    },
                 ),
                 tr(
                     lang,
@@ -2529,7 +2790,7 @@ impl UiRenderer {
             );
 
             let modal_w = 540.0f64.min(w - 40.0);
-            let modal_h = 540.0f64.min(h - 40.0);
+            let modal_h = 568.0f64.min(h - 40.0);
             let modal_x = (w - modal_w) / 2.0;
             let modal_y = (h - modal_h) / 2.0;
             let modal_rect = LogicalRect::from_xywh(modal_x, modal_y, modal_w, modal_h);
@@ -2540,11 +2801,15 @@ impl UiRenderer {
             let modal_title = if app.add_host_modal.is_editing {
                 tr(lang, "Редактировать сервер", "Edit Server")
             } else {
-                tr(lang, "Добавить новый SSH сервер", "Add New SSH Server")
+                tr(
+                    lang,
+                    "Добавить сервер (SSH / SFTP / FTP)",
+                    "Add Server (SSH / SFTP / FTP)",
+                )
             };
             let t_layout = self.shape_cached(modal_title, StyleId::Title, None);
             builder.text(
-                LogicalPoint::new(modal_x + 24.0, modal_y + 20.0),
+                LogicalPoint::new(modal_x + 24.0, modal_y + 18.0),
                 t_layout,
                 text_main,
             );
@@ -2570,6 +2835,51 @@ impl UiRenderer {
             }
 
             let m = &app.add_host_modal;
+            let is_ftp = m.protocol == crate::config::HostProtocol::Ftp;
+
+            // Protocol Selector Row (SSH | SFTP | FTP)
+            let mut f_y = modal_y + 54.0;
+            let proto_lbl =
+                self.shape_cached(tr(lang, "Протокол:", "Protocol:"), StyleId::Small, None);
+            builder.text(
+                LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                proto_lbl,
+                text_dim,
+            );
+            let mut proto_x = modal_x + 160.0;
+            for proto in [
+                crate::config::HostProtocol::Ssh,
+                crate::config::HostProtocol::Sftp,
+                crate::config::HostProtocol::Ftp,
+            ] {
+                let is_sel = m.protocol == proto;
+                let is_ph = app.hover == HoverTarget::ModalProtocol(proto);
+                let p_rect = LogicalRect::from_xywh(proto_x, f_y, 90.0, 28.0);
+                let p_accent = match proto {
+                    crate::config::HostProtocol::Ssh => accent_mint,
+                    crate::config::HostProtocol::Sftp => Color::rgba(56, 189, 248, 255),
+                    crate::config::HostProtocol::Ftp => Color::rgba(251, 191, 36, 255),
+                };
+                if is_sel {
+                    builder.fill_rect(p_rect, Color::rgba(24, 52, 78, 255), 4.0);
+                    builder.stroke_rect(p_rect, p_accent, 1.4, 4.0);
+                } else if is_ph {
+                    builder.fill_rect(p_rect, Color::rgba(25, 41, 72, 255), 4.0);
+                    builder.stroke_rect(p_rect, p_accent, 1.0, 4.0);
+                } else {
+                    builder.fill_rect(p_rect, Color::rgba(20, 32, 58, 255), 4.0);
+                    builder.stroke_rect(p_rect, card_border, 1.0, 4.0);
+                }
+                let lbl = self.shape_cached(proto.label(), StyleId::SansBold, None);
+                let lw = lbl.metrics.size.width.0;
+                builder.text(
+                    LogicalPoint::new(proto_x + (90.0 - lw) / 2.0, f_y + 5.0),
+                    lbl,
+                    if is_sel || is_ph { p_accent } else { text_dim },
+                );
+                proto_x += 98.0;
+            }
+            f_y += 36.0;
 
             let fields = [
                 (
@@ -2586,8 +2896,20 @@ impl UiRenderer {
                     &m.hostname,
                     "192.168.1.100",
                 ),
-                (tr(lang, "Порт:", "Port:"), &m.port, "22"),
-                (tr(lang, "Пользователь:", "Username:"), &m.username, "root"),
+                (
+                    tr(lang, "Порт:", "Port:"),
+                    &m.port,
+                    if is_ftp { "21" } else { "22" },
+                ),
+                (
+                    tr(lang, "Пользователь:", "Username:"),
+                    &m.username,
+                    if is_ftp {
+                        "anonymous / ftpuser"
+                    } else {
+                        "root"
+                    },
+                ),
                 (
                     tr(lang, "Группа:", "Group:"),
                     &m.group,
@@ -2595,7 +2917,6 @@ impl UiRenderer {
                 ),
             ];
 
-            let mut f_y = modal_y + 60.0;
             for (idx, (label, inp, placeholder)) in fields.iter().enumerate() {
                 let is_focused = m.active_field == idx;
                 let is_hover = app.hover == HoverTarget::ModalField(idx);
@@ -2629,55 +2950,57 @@ impl UiRenderer {
                 f_y += 38.0;
             }
 
-            // Auth Mode Selection
-            let auth_label = self.shape_cached(
-                tr(lang, "Аутентификация:", "Authentication:"),
-                StyleId::Small,
-                None,
-            );
-            builder.text(
-                LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
-                auth_label,
-                text_dim,
-            );
-
-            let auth_modes = [
-                (AuthModeChoice::Agent, "SSH-Agent"),
-                (AuthModeChoice::Key, tr(lang, "SSH Ключ", "SSH Key")),
-                (AuthModeChoice::Password, tr(lang, "Пароль", "Password")),
-            ];
-            let mut btn_x = modal_x + 160.0;
-            for (mode, label) in auth_modes {
-                let is_sel = m.auth_mode == mode;
-                let is_auth_hover = app.hover == HoverTarget::ModalAuthMode(mode);
-                let b_rect = LogicalRect::from_xywh(btn_x, f_y, 90.0, 28.0);
-
-                if is_sel {
-                    builder.fill_rect(b_rect, Color::rgba(24, 52, 78, 255), 4.0);
-                    builder.stroke_rect(b_rect, accent_mint, 1.2, 4.0);
-                } else if is_auth_hover {
-                    builder.fill_rect(b_rect, Color::rgba(25, 41, 72, 255), 4.0);
-                    builder.stroke_rect(b_rect, card_border, 1.0, 4.0);
-                } else {
-                    builder.fill_rect(b_rect, Color::rgba(20, 32, 58, 255), 4.0);
-                    builder.stroke_rect(b_rect, card_border, 1.0, 4.0);
-                }
-                let lbl_layout = self.shape_cached(label, StyleId::Small, None);
-                builder.text(
-                    LogicalPoint::new(btn_x + 12.0, f_y + 6.0),
-                    lbl_layout,
-                    if is_sel || is_auth_hover {
-                        accent_mint
-                    } else {
-                        text_dim
-                    },
+            // Auth Mode Selection (SSH / SFTP only)
+            if !is_ftp {
+                let auth_label = self.shape_cached(
+                    tr(lang, "Аутентификация:", "Authentication:"),
+                    StyleId::Small,
+                    None,
                 );
-                btn_x += 98.0;
+                builder.text(
+                    LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                    auth_label,
+                    text_dim,
+                );
+
+                let auth_modes = [
+                    (AuthModeChoice::Agent, "SSH-Agent"),
+                    (AuthModeChoice::Key, tr(lang, "SSH Ключ", "SSH Key")),
+                    (AuthModeChoice::Password, tr(lang, "Пароль", "Password")),
+                ];
+                let mut btn_x = modal_x + 160.0;
+                for (mode, label) in auth_modes {
+                    let is_sel = m.auth_mode == mode;
+                    let is_auth_hover = app.hover == HoverTarget::ModalAuthMode(mode);
+                    let b_rect = LogicalRect::from_xywh(btn_x, f_y, 90.0, 28.0);
+
+                    if is_sel {
+                        builder.fill_rect(b_rect, Color::rgba(24, 52, 78, 255), 4.0);
+                        builder.stroke_rect(b_rect, accent_mint, 1.2, 4.0);
+                    } else if is_auth_hover {
+                        builder.fill_rect(b_rect, Color::rgba(25, 41, 72, 255), 4.0);
+                        builder.stroke_rect(b_rect, card_border, 1.0, 4.0);
+                    } else {
+                        builder.fill_rect(b_rect, Color::rgba(20, 32, 58, 255), 4.0);
+                        builder.stroke_rect(b_rect, card_border, 1.0, 4.0);
+                    }
+                    let lbl_layout = self.shape_cached(label, StyleId::Small, None);
+                    builder.text(
+                        LogicalPoint::new(btn_x + 12.0, f_y + 6.0),
+                        lbl_layout,
+                        if is_sel || is_auth_hover {
+                            accent_mint
+                        } else {
+                            text_dim
+                        },
+                    );
+                    btn_x += 98.0;
+                }
+                f_y += 38.0;
             }
-            f_y += 38.0;
 
             // Key path or Password input
-            if m.auth_mode == AuthModeChoice::Key {
+            if !is_ftp && m.auth_mode == AuthModeChoice::Key {
                 let is_focused = m.active_field == 5;
                 let is_hover = app.hover == HoverTarget::ModalField(5);
 
@@ -2771,7 +3094,7 @@ impl UiRenderer {
                 );
 
                 f_y += 38.0;
-            } else if m.auth_mode == AuthModeChoice::Password {
+            } else if is_ftp || m.auth_mode == AuthModeChoice::Password {
                 let is_focused = m.active_field == 5;
                 let is_hover = app.hover == HoverTarget::ModalField(5);
 
@@ -2794,7 +3117,15 @@ impl UiRenderer {
                     inp_rect,
                     is_focused,
                     is_hover,
-                    tr(lang, "Введите пароль", "Enter password"),
+                    if is_ftp {
+                        tr(
+                            lang,
+                            "Пароль (пусто для anonymous)",
+                            "Password (empty for anonymous)",
+                        )
+                    } else {
+                        tr(lang, "Введите пароль", "Enter password")
+                    },
                     !m.show_password,
                     app.caret_visible && is_focused,
                     accent_mint,
@@ -2845,196 +3176,199 @@ impl UiRenderer {
                 f_y += 38.0;
             }
 
-            // Jump Host (Bastion) Section
-            let jh_label = self.shape_cached(
-                tr(lang, "Jump Host (бастион):", "Jump Host (bastion):"),
-                StyleId::Small,
-                None,
-            );
-            builder.text(
-                LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
-                jh_label,
-                text_dim,
-            );
-
-            // Toggle button [✓ Включен / Выключен]
-            let is_jh_toggle_hover = app.hover == HoverTarget::ModalToggleJumpHost;
-            let toggle_rect = LogicalRect::from_xywh(modal_x + 160.0, f_y, 100.0, 28.0);
-            if m.use_jump_host {
-                builder.fill_rect(toggle_rect, Color::rgba(24, 52, 78, 255), 4.0);
-                builder.stroke_rect(toggle_rect, accent_mint, 1.2, 4.0);
-            } else if is_jh_toggle_hover {
-                builder.fill_rect(toggle_rect, Color::rgba(25, 41, 72, 255), 4.0);
-                builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
-            } else {
-                builder.fill_rect(toggle_rect, Color::rgba(20, 32, 58, 255), 4.0);
-                builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
-            }
-            let toggle_txt = if m.use_jump_host {
-                tr(lang, "✓ Включен", "✓ Enabled")
-            } else {
-                tr(lang, "Выключен", "Disabled")
-            };
-            let toggle_layout = self.shape_cached(toggle_txt, StyleId::Small, None);
-            builder.text(
-                LogicalPoint::new(modal_x + 172.0, f_y + 6.0),
-                toggle_layout,
-                if m.use_jump_host || is_jh_toggle_hover {
-                    accent_mint
-                } else {
-                    text_dim
-                },
-            );
-
-            if m.use_jump_host {
-                // Prev button [ ◀ ]
-                let is_prev_hover = app.hover == HoverTarget::ModalJumpHostPrev;
-                let prev_rect = LogicalRect::from_xywh(modal_x + 270.0, f_y, 30.0, 28.0);
-                builder.fill_rect(
-                    prev_rect,
-                    if is_prev_hover {
-                        card_hover_bg
-                    } else {
-                        Color::rgba(20, 32, 58, 255)
-                    },
-                    4.0,
-                );
-                builder.stroke_rect(
-                    prev_rect,
-                    if is_prev_hover {
-                        accent_mint
-                    } else {
-                        card_border
-                    },
-                    1.0,
-                    4.0,
-                );
-                let prev_layout = self.shape_cached("◀", StyleId::Small, None);
-                builder.text(
-                    LogicalPoint::new(modal_x + 280.0, f_y + 6.0),
-                    prev_layout,
-                    if is_prev_hover {
-                        accent_mint
-                    } else {
-                        text_main
-                    },
-                );
-
-                // Selector box showing currently selected jump host name or "Пользовательский..."
-                let sel_w = modal_w - 304.0 - 58.0;
-                let sel_rect = LogicalRect::from_xywh(modal_x + 304.0, f_y, sel_w, 28.0);
-                let is_next_hover = app.hover == HoverTarget::ModalJumpHostNext;
-                builder.fill_rect(
-                    sel_rect,
-                    if is_next_hover {
-                        card_hover_bg
-                    } else {
-                        Color::rgba(20, 32, 58, 255)
-                    },
-                    4.0,
-                );
-                builder.stroke_rect(
-                    sel_rect,
-                    if is_next_hover {
-                        accent_mint
-                    } else {
-                        card_border
-                    },
-                    1.0,
-                    4.0,
-                );
-
-                let sel_label = if let Some(ref hid) = m.jump_host_id {
-                    if let Some(sh) = app.hosts_doc.hosts.iter().find(|h| &h.id == hid) {
-                        format!("{} ({}@{}:{})", sh.name, sh.username, sh.hostname, sh.port)
-                    } else {
-                        tr(lang, "Пользовательский", "Custom").to_string()
-                    }
-                } else {
-                    tr(lang, "Пользовательский...", "Custom...").to_string()
-                };
-                let sel_layout = self.shape_clamped_cached(
-                    &sel_label,
+            // Jump Host (Bastion) Section (SSH / SFTP only)
+            if !is_ftp {
+                let jh_label = self.shape_cached(
+                    tr(lang, "Jump Host (бастион):", "Jump Host (bastion):"),
                     StyleId::Small,
-                    LogicalPx(sel_w - 12.0),
-                    1,
+                    None,
                 );
                 builder.text(
-                    LogicalPoint::new(modal_x + 310.0, f_y + 6.0),
-                    sel_layout,
-                    if is_next_hover {
+                    LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                    jh_label,
+                    text_dim,
+                );
+
+                // Toggle button [✓ Включен / Выключен]
+                let is_jh_toggle_hover = app.hover == HoverTarget::ModalToggleJumpHost;
+                let toggle_rect = LogicalRect::from_xywh(modal_x + 160.0, f_y, 100.0, 28.0);
+                if m.use_jump_host {
+                    builder.fill_rect(toggle_rect, Color::rgba(24, 52, 78, 255), 4.0);
+                    builder.stroke_rect(toggle_rect, accent_mint, 1.2, 4.0);
+                } else if is_jh_toggle_hover {
+                    builder.fill_rect(toggle_rect, Color::rgba(25, 41, 72, 255), 4.0);
+                    builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
+                } else {
+                    builder.fill_rect(toggle_rect, Color::rgba(20, 32, 58, 255), 4.0);
+                    builder.stroke_rect(toggle_rect, card_border, 1.0, 4.0);
+                }
+                let toggle_txt = if m.use_jump_host {
+                    tr(lang, "✓ Включен", "✓ Enabled")
+                } else {
+                    tr(lang, "Выключен", "Disabled")
+                };
+                let toggle_layout = self.shape_cached(toggle_txt, StyleId::Small, None);
+                builder.text(
+                    LogicalPoint::new(modal_x + 172.0, f_y + 6.0),
+                    toggle_layout,
+                    if m.use_jump_host || is_jh_toggle_hover {
                         accent_mint
                     } else {
-                        text_main
+                        text_dim
                     },
                 );
 
-                // Next button [ ▶ ]
-                let next_rect = LogicalRect::from_xywh(modal_x + modal_w - 54.0, f_y, 30.0, 28.0);
-                builder.fill_rect(
-                    next_rect,
-                    if is_next_hover {
-                        card_hover_bg
-                    } else {
-                        Color::rgba(20, 32, 58, 255)
-                    },
-                    4.0,
-                );
-                builder.stroke_rect(
-                    next_rect,
-                    if is_next_hover {
-                        accent_mint
-                    } else {
-                        card_border
-                    },
-                    1.0,
-                    4.0,
-                );
-                let next_layout = self.shape_cached("▶", StyleId::Small, None);
-                builder.text(
-                    LogicalPoint::new(modal_x + modal_w - 44.0, f_y + 6.0),
-                    next_layout,
-                    if is_next_hover {
-                        accent_mint
-                    } else {
-                        text_main
-                    },
-                );
+                if m.use_jump_host {
+                    // Prev button [ ◀ ]
+                    let is_prev_hover = app.hover == HoverTarget::ModalJumpHostPrev;
+                    let prev_rect = LogicalRect::from_xywh(modal_x + 270.0, f_y, 30.0, 28.0);
+                    builder.fill_rect(
+                        prev_rect,
+                        if is_prev_hover {
+                            card_hover_bg
+                        } else {
+                            Color::rgba(20, 32, 58, 255)
+                        },
+                        4.0,
+                    );
+                    builder.stroke_rect(
+                        prev_rect,
+                        if is_prev_hover {
+                            accent_mint
+                        } else {
+                            card_border
+                        },
+                        1.0,
+                        4.0,
+                    );
+                    let prev_layout = self.shape_cached("◀", StyleId::Small, None);
+                    builder.text(
+                        LogicalPoint::new(modal_x + 280.0, f_y + 6.0),
+                        prev_layout,
+                        if is_prev_hover {
+                            accent_mint
+                        } else {
+                            text_main
+                        },
+                    );
 
-                // If Custom is selected, show address input field
-                if m.jump_host_id.is_none() {
-                    f_y += 38.0;
-                    let custom_label = self.shape_cached(
-                        tr(lang, "Адрес бастиона:", "Bastion Address:"),
+                    // Selector box showing currently selected jump host name or "Пользовательский..."
+                    let sel_w = modal_w - 304.0 - 58.0;
+                    let sel_rect = LogicalRect::from_xywh(modal_x + 304.0, f_y, sel_w, 28.0);
+                    let is_next_hover = app.hover == HoverTarget::ModalJumpHostNext;
+                    builder.fill_rect(
+                        sel_rect,
+                        if is_next_hover {
+                            card_hover_bg
+                        } else {
+                            Color::rgba(20, 32, 58, 255)
+                        },
+                        4.0,
+                    );
+                    builder.stroke_rect(
+                        sel_rect,
+                        if is_next_hover {
+                            accent_mint
+                        } else {
+                            card_border
+                        },
+                        1.0,
+                        4.0,
+                    );
+
+                    let sel_label = if let Some(ref hid) = m.jump_host_id {
+                        if let Some(sh) = app.hosts_doc.hosts.iter().find(|h| &h.id == hid) {
+                            format!("{} ({}@{}:{})", sh.name, sh.username, sh.hostname, sh.port)
+                        } else {
+                            tr(lang, "Пользовательский", "Custom").to_string()
+                        }
+                    } else {
+                        tr(lang, "Пользовательский...", "Custom...").to_string()
+                    };
+                    let sel_layout = self.shape_clamped_cached(
+                        &sel_label,
                         StyleId::Small,
-                        None,
+                        LogicalPx(sel_w - 12.0),
+                        1,
                     );
                     builder.text(
-                        LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
-                        custom_label,
-                        text_dim,
+                        LogicalPoint::new(modal_x + 310.0, f_y + 6.0),
+                        sel_layout,
+                        if is_next_hover {
+                            accent_mint
+                        } else {
+                            text_main
+                        },
                     );
 
-                    let is_cust_focused = m.active_field == 6;
-                    let is_cust_hover = app.hover == HoverTarget::ModalField(6);
-                    let cust_rect =
-                        LogicalRect::from_xywh(modal_x + 160.0, f_y, modal_w - 184.0, 30.0);
-                    self.draw_input_box(
-                        &mut builder,
-                        &m.jump_custom_addr,
-                        cust_rect,
-                        is_cust_focused,
-                        is_cust_hover,
-                        "user@bastion.example.com:22",
-                        false,
-                        app.caret_visible && is_cust_focused,
-                        accent_mint,
-                        card_border,
-                        text_main,
-                        text_muted,
+                    // Next button [ ▶ ]
+                    let next_rect =
+                        LogicalRect::from_xywh(modal_x + modal_w - 54.0, f_y, 30.0, 28.0);
+                    builder.fill_rect(
+                        next_rect,
+                        if is_next_hover {
+                            card_hover_bg
+                        } else {
+                            Color::rgba(20, 32, 58, 255)
+                        },
+                        4.0,
                     );
+                    builder.stroke_rect(
+                        next_rect,
+                        if is_next_hover {
+                            accent_mint
+                        } else {
+                            card_border
+                        },
+                        1.0,
+                        4.0,
+                    );
+                    let next_layout = self.shape_cached("▶", StyleId::Small, None);
+                    builder.text(
+                        LogicalPoint::new(modal_x + modal_w - 44.0, f_y + 6.0),
+                        next_layout,
+                        if is_next_hover {
+                            accent_mint
+                        } else {
+                            text_main
+                        },
+                    );
+
+                    // If Custom is selected, show address input field
+                    if m.jump_host_id.is_none() {
+                        f_y += 38.0;
+                        let custom_label = self.shape_cached(
+                            tr(lang, "Адрес бастиона:", "Bastion Address:"),
+                            StyleId::Small,
+                            None,
+                        );
+                        builder.text(
+                            LogicalPoint::new(modal_x + 24.0, f_y + 7.0),
+                            custom_label,
+                            text_dim,
+                        );
+
+                        let is_cust_focused = m.active_field == 6;
+                        let is_cust_hover = app.hover == HoverTarget::ModalField(6);
+                        let cust_rect =
+                            LogicalRect::from_xywh(modal_x + 160.0, f_y, modal_w - 184.0, 30.0);
+                        self.draw_input_box(
+                            &mut builder,
+                            &m.jump_custom_addr,
+                            cust_rect,
+                            is_cust_focused,
+                            is_cust_hover,
+                            "user@bastion.example.com:22",
+                            false,
+                            app.caret_visible && is_cust_focused,
+                            accent_mint,
+                            card_border,
+                            text_main,
+                            text_muted,
+                        );
+                    }
                 }
-            }
+            } // end if !is_ftp
 
             f_y += 38.0;
 
@@ -3620,11 +3954,19 @@ impl UiRenderer {
                 }
             }
             HoverTarget::HeaderAddBtn | HoverTarget::SidebarAddHostBtn => {
-                "+ Добавить новый профиль SSH сервера (Ctrl+N)".into()
+                (if cfg!(target_os = "macos") {
+                    "+ Добавить новый профиль SSH сервера (⌘N)"
+                } else {
+                    "+ Добавить новый профиль SSH сервера (Ctrl+N)"
+                })
+                .into()
             }
-            HoverTarget::HeaderSearchBtn => {
-                "🔍 Поиск по истории выполненных команд (Ctrl+R)".into()
-            }
+            HoverTarget::HeaderSearchBtn => (if cfg!(target_os = "macos") {
+                "🔍 Поиск по истории выполненных команд (⌘R)"
+            } else {
+                "🔍 Поиск по истории выполненных команд (Ctrl+R)"
+            })
+            .into(),
             HoverTarget::SidebarNav(SidebarTab::Hosts) => {
                 "Управление SSH серверами и подключениями".into()
             }
@@ -3728,10 +4070,27 @@ impl UiRenderer {
             }
             _ => {
                 if let Some(tab) = app.tabs.get(app.active_tab) {
-                    format!(
-                        "{} | {} | PTY: {}x{}",
-                        tab.status, tab.host_address, app.terminal_cols, app.terminal_rows
-                    )
+                    if let Some(fm) = &tab.file_manager {
+                        let sel_cnt = fm.selected_rows.len();
+                        let sel_suffix = if sel_cnt > 1 {
+                            format!(" | {}: {sel_cnt}", tr(lang, "Выбрано", "Selected"))
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{} | {} | {} | {}: {}{sel_suffix}",
+                            tab.status,
+                            tab.host_address,
+                            fm.current_path,
+                            tr(lang, "Объектов", "Items"),
+                            fm.entries.len()
+                        )
+                    } else {
+                        format!(
+                            "{} | {} | PTY: {}x{}",
+                            tab.status, tab.host_address, app.terminal_cols, app.terminal_rows
+                        )
+                    }
                 } else {
                     format!(
                         "EvertySSH готов | Сохранено серверов: {}",
@@ -3749,8 +4108,16 @@ impl UiRenderer {
 
         let hotkey_hint = tr(
             lang,
-            "Ctrl+N Новый хост | Ctrl+R Поиск | Ctrl+V Вставка | Ctrl+T Новая вкладка | Esc Закрыть",
-            "Ctrl+N New Host | Ctrl+R Search | Ctrl+V Paste | Ctrl+T New Tab | Esc Close",
+            if cfg!(target_os = "macos") {
+                "⌘N Новый хост | ⌘R Поиск | ⌘V Вставка | ⌘T Новая вкладка | Esc Закрыть"
+            } else {
+                "Ctrl+N Новый хост | Ctrl+R Поиск | Ctrl+V Вставка | Ctrl+T Новая вкладка | Esc Закрыть"
+            },
+            if cfg!(target_os = "macos") {
+                "⌘N New Host | ⌘R Search | ⌘V Paste | ⌘T New Tab | Esc Close"
+            } else {
+                "Ctrl+N New Host | Ctrl+R Search | Ctrl+V Paste | Ctrl+T New Tab | Esc Close"
+            },
         );
         let hint_layout = self.shape_cached(hotkey_hint, StyleId::Small, None);
         builder.text(
@@ -4240,22 +4607,38 @@ impl UiRenderer {
                     (
                         InputMenuAction::Cut,
                         tr(lang, "✂  Вырезать", "✂  Cut"),
-                        "Ctrl+X",
+                        if cfg!(target_os = "macos") {
+                            "⌘X"
+                        } else {
+                            "Ctrl+X"
+                        },
                     ),
                     (
                         InputMenuAction::Copy,
                         tr(lang, "📋 Копировать", "📋 Copy"),
-                        "Ctrl+C",
+                        if cfg!(target_os = "macos") {
+                            "⌘C"
+                        } else {
+                            "Ctrl+C"
+                        },
                     ),
                     (
                         InputMenuAction::Paste,
                         tr(lang, "⚡ Вставить", "⚡ Paste"),
-                        "Ctrl+V",
+                        if cfg!(target_os = "macos") {
+                            "⌘V"
+                        } else {
+                            "Ctrl+V"
+                        },
                     ),
                     (
                         InputMenuAction::SelectAll,
                         tr(lang, "🔲 Выделить всё", "🔲 Select All"),
-                        "Ctrl+A",
+                        if cfg!(target_os = "macos") {
+                            "⌘A"
+                        } else {
+                            "Ctrl+A"
+                        },
                     ),
                 ];
 
@@ -5772,6 +6155,35 @@ impl UiRenderer {
                             );
                         }
 
+                        // Import from ~/.ssh/config button
+                        let is_sshcfg_h = app.hover == HoverTarget::SettingsImportSshConfig;
+                        let sshcfg_rect =
+                            LogicalRect::from_xywh(modal_x + 252.0, imp_box_y + 54.0, 230.0, 30.0);
+                        let sshcfg_lbl = tr(lang, "Импорт ~/.ssh/config", "Import ~/.ssh/config");
+                        if is_sshcfg_h {
+                            builder.fill_rect(sshcfg_rect, Color::rgba(56, 189, 248, 240), 5.0);
+                            let btn_l = self.shape_cached(sshcfg_lbl, StyleId::SansBold, None);
+                            builder.text(
+                                LogicalPoint::new(modal_x + 286.0, imp_box_y + 60.0),
+                                btn_l,
+                                Color::rgba(9, 14, 26, 255),
+                            );
+                        } else {
+                            builder.fill_rect(sshcfg_rect, Color::rgba(20, 36, 62, 255), 5.0);
+                            builder.stroke_rect(
+                                sshcfg_rect,
+                                Color::rgba(56, 189, 248, 170),
+                                1.0,
+                                5.0,
+                            );
+                            let btn_l = self.shape_cached(sshcfg_lbl, StyleId::SansBold, None);
+                            builder.text(
+                                LogicalPoint::new(modal_x + 286.0, imp_box_y + 60.0),
+                                btn_l,
+                                Color::rgba(56, 189, 248, 255),
+                            );
+                        }
+
                         for (index, label, input) in [
                             (
                                 0,
@@ -6552,6 +6964,19 @@ impl UiRenderer {
                 );
             }
         }
+
+        // 14.5 File Manager Prompt Modal (New Folder / Rename / Chmod / Delete)
+        self.render_file_prompt_modal(
+            &mut builder,
+            app,
+            w,
+            h,
+            accent_mint,
+            card_border,
+            text_main,
+            text_dim,
+            text_muted,
+        );
 
         // 15. Floating Tooltip (shown after hovering for >= 350ms)
         if let Some(tt) = &app.tooltip {

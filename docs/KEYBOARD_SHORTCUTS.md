@@ -29,6 +29,25 @@ EvertySSH features full dual-layout keyboard tracking: all combinations work ide
 | `Ctrl + C` | `Ctrl + С` | Copy selected text (or send SIGINT if no selection) | Terminal |
 | `Page Up` / `Page Down` | `Page Up` / `Page Down` | Scroll terminal buffer up / down | Terminal |
 | `Home` / `End` | `Home` / `End` | Scroll to top / bottom of scrollback | Terminal |
+| `Ctrl + Shift + F` | `Ctrl + Shift + А` | Open SFTP File Manager for active SSH session | Terminal |
+
+---
+
+## 📁 SFTP / FTP File Manager Controls
+
+| Shortcut (EN) | Shortcut (RU) | Action | Scope |
+|---|---|---|---|
+| `↑` / `↓` | `↑` / `↓` | Select previous / next file or folder | File Manager |
+| `Enter` | `Enter` | Open selected folder or download selected file | File Manager |
+| `Backspace` | `Backspace` | Navigate to parent directory (`..`) | File Manager |
+| `Ctrl + F` | `Ctrl + А` | Focus instant file filter input | File Manager |
+| `Ctrl + E` | `Ctrl + У` | Open selected remote file in local editor with auto-upload on save | File Manager |
+| `Ctrl + A` | `Ctrl + Ф` | Select all visible files and folders | File Manager |
+| `Ctrl/⌘ + Click` / `Shift + Click` | `Ctrl/⌘ + Клик` / `Shift + Клик` | Toggle multi-selection / Select contiguous range | File Manager |
+| `F5` | `F5` | Refresh current directory listing | File Manager |
+| `F2` | `F2` | Rename selected file or folder | File Manager |
+| `Delete` | `Delete` | Delete selected file or folder (with confirmation) | File Manager |
+| `Drag & Drop` | `Drag & Drop` | Drop files/folders from OS onto window to upload | File Manager |
 
 ---
 

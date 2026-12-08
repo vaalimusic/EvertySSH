@@ -17,12 +17,16 @@ pub mod backup;
 pub mod config;
 pub mod config_store;
 pub mod db;
+pub mod ftp;
 pub mod i18n;
 pub mod paste;
 pub mod secrets;
+pub mod sftp;
 pub mod ssh;
 pub mod terminal;
+pub mod transfer;
 pub mod ui;
+pub mod ui_files;
 pub mod updater;
 
 use app::{
@@ -185,8 +189,21 @@ impl EvertySshApp {
                 | HoverTarget::SidebarSearchSnippet
                 | HoverTarget::SidebarSearchCommand
                 | HoverTarget::InputContextMenu(_)
+                | HoverTarget::FmPathInput
+                | HoverTarget::FmFilterInput
+                | HoverTarget::FmPromptInput
         ) {
             self.state.focused_input = None;
+        }
+
+        // Dismiss file context menu if clicked elsewhere
+        if !matches!(self.state.hover, HoverTarget::FmContextAction(_)) {
+            if let Some(fm) = self.state.active_file_manager_mut() {
+                if fm.context_menu.is_some() {
+                    fm.context_menu = None;
+                    self.request_redraw();
+                }
+            }
         }
 
         // If context menu is open, handle clicks on it or dismiss
@@ -410,6 +427,7 @@ impl EvertySshApp {
             }
             HoverTarget::SidebarNav(tab) => {
                 self.state.sidebar_tab = tab;
+                self.state.sidebar_scroll_offset = 0.0;
                 self.request_redraw();
             }
             HoverTarget::SidebarSearchHost => {
@@ -610,6 +628,10 @@ impl EvertySshApp {
                 self.state.import_backup_dialog();
                 self.request_redraw();
             }
+            HoverTarget::SettingsImportSshConfig => {
+                self.state.import_from_ssh_config();
+                self.request_redraw();
+            }
             HoverTarget::SettingsSaveGeneral => {
                 self.state.save_general_settings();
                 self.request_redraw();
@@ -700,6 +722,7 @@ impl EvertySshApp {
                             hostname,
                             port,
                             username,
+                            protocol: crate::config::HostProtocol::Ssh,
                             auth: crate::config::AuthConfig::Agent,
                             group: Some("Default".into()),
                             tags: Vec::new(),
@@ -707,6 +730,7 @@ impl EvertySshApp {
                             default_command: None,
                             env: std::collections::HashMap::new(),
                             jump_host: None,
+                            bookmarks: vec![],
                         };
                         self.state.connect_to_host(host);
                     }
@@ -903,6 +927,243 @@ impl EvertySshApp {
                 }
             }
             HoverTarget::TerminalStatusBanner(_) => {}
+            HoverTarget::ModalProtocol(proto) => {
+                self.state.set_add_host_protocol(proto);
+                self.request_redraw();
+            }
+            HoverTarget::TerminalOpenSftp => {
+                self.state.open_sftp_for_active_ssh_tab();
+                self.request_redraw();
+            }
+            HoverTarget::FmBack => {
+                self.state.fm_go_back();
+                self.request_redraw();
+            }
+            HoverTarget::FmForward => {
+                self.state.fm_go_forward();
+                self.request_redraw();
+            }
+            HoverTarget::FmUp => {
+                self.state.fm_go_up();
+                self.request_redraw();
+            }
+            HoverTarget::FmHome => {
+                self.state.fm_go_home();
+                self.request_redraw();
+            }
+            HoverTarget::FmRefresh => {
+                self.state.fm_refresh();
+                self.request_redraw();
+            }
+            HoverTarget::FmUpload => {
+                self.state.fm_trigger_upload_dialog();
+                self.request_redraw();
+            }
+            HoverTarget::FmDownload => {
+                self.state.fm_trigger_download_selected();
+                self.request_redraw();
+            }
+            HoverTarget::FmMkdir => {
+                self.state.fm_open_mkdir_prompt();
+                self.request_redraw();
+            }
+            HoverTarget::FmToggleHidden => {
+                self.state.fm_toggle_hidden();
+                self.request_redraw();
+            }
+            HoverTarget::FmPathInput => {
+                self.state.focused_input = Some(InputFieldId::FilePath);
+                self.state.caret_visible = true;
+                self.state.caret_blink_time = Instant::now();
+                let start_x = self.state.sidebar_width + 20.0;
+                self.state.handle_input_click(
+                    InputFieldId::FilePath,
+                    logical_x,
+                    start_x,
+                    click_count,
+                );
+                self.request_redraw();
+            }
+            HoverTarget::FmFilterInput => {
+                self.state.focused_input = Some(InputFieldId::FileFilter);
+                self.state.caret_visible = true;
+                self.state.caret_blink_time = Instant::now();
+                let term_w = (w - self.state.sidebar_width).max(0.0);
+                let eff_w = if self.state.split_tab.is_some() {
+                    ((term_w / 2.0).floor() - 2.0).max(0.0)
+                } else {
+                    term_w
+                };
+                let filter_w = (eff_w * 0.28).clamp(130.0, 230.0);
+                let path_w = (eff_w - 28.0 - filter_w).max(120.0);
+                let start_x = self.state.sidebar_width + 28.0 + path_w;
+                self.state.handle_input_click(
+                    InputFieldId::FileFilter,
+                    logical_x,
+                    start_x,
+                    click_count,
+                );
+                self.request_redraw();
+            }
+            HoverTarget::FmStatusClose => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    fm.status_banner = None;
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmSort(col) => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    fm.toggle_sort(col);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmRow(row_idx) => {
+                let toggle = self.modifiers.control_key()
+                    || (cfg!(target_os = "macos") && self.modifiers.super_key());
+                let range = self.modifiers.shift_key();
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    fm.select_row(row_idx, toggle, range);
+                }
+                if click_count >= 2 && !toggle && !range {
+                    self.state.fm_activate_row(row_idx);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmBookmarkToggle => {
+                self.state.fm_toggle_bookmark();
+                self.request_redraw();
+            }
+            HoverTarget::FmBookmarkJump(idx) => {
+                let target = self.state.active_fm_bookmarks().get(idx).cloned();
+                if let Some(p) = target {
+                    self.state.fm_navigate(p, true);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmOpenTerminal => {
+                self.state.fm_open_terminal_here();
+                self.request_redraw();
+            }
+            HoverTarget::FmBreadcrumb(idx) => {
+                let target = self.state.active_file_manager().and_then(|fm| {
+                    app::files::breadcrumb_segments(&fm.current_path)
+                        .get(idx)
+                        .map(|(_, full)| full.clone())
+                });
+                if let Some(p) = target {
+                    self.state.fm_navigate(p, true);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmScrollbarThumb => {
+                self.state.is_dragging_fm_scrollbar = true;
+                self.state.fm_scrollbar_drag_start_y = logical_y;
+                if let Some(fm) = self.state.active_file_manager() {
+                    self.state.fm_scrollbar_drag_start_offset = fm.scroll_offset;
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmScrollbarTrack => {
+                let has_bm = !self.state.active_fm_bookmarks().is_empty();
+                let sb_w = self.state.sidebar_width;
+                let hdr_h = self.state.header_height;
+                let ftr_h = self.state.footer_height;
+                let term_w = (w - sb_w).max(0.0);
+                let eff_w = if self.state.split_tab.is_some() {
+                    ((term_w / 2.0).floor() - 2.0).max(0.0)
+                } else {
+                    term_w
+                };
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    let layout = app::FileManagerLayout::compute(
+                        sb_w,
+                        hdr_h,
+                        eff_w,
+                        h - hdr_h - ftr_h,
+                        fm.status_banner.is_some(),
+                        has_bm,
+                        fm.protocol != crate::config::HostProtocol::Ftp,
+                        fm.transfers.len(),
+                        fm.handle.is_none() && !fm.loading,
+                    );
+                    let total = fm.total_rows();
+                    let max_scroll = total.saturating_sub(layout.visible_rows);
+                    if max_scroll > 0 && layout.scrollbar_track.h > 0.0 {
+                        let ratio = ((logical_y - layout.scrollbar_track.y)
+                            / layout.scrollbar_track.h)
+                            .clamp(0.0, 1.0);
+                        fm.scroll_offset = (ratio * max_scroll as f64).round() as usize;
+                    }
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmRowDownload(row_idx) => {
+                let entry = self
+                    .state
+                    .active_file_manager()
+                    .and_then(|fm| fm.entry_at_row(row_idx));
+                if let Some(e) = entry {
+                    self.state.fm_download_entry(e, true);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmRowRename(row_idx) => {
+                let entry = self
+                    .state
+                    .active_file_manager()
+                    .and_then(|fm| fm.entry_at_row(row_idx));
+                if let Some(e) = entry {
+                    self.state.fm_open_rename_prompt(e);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmRowDelete(row_idx) => {
+                let entry = self
+                    .state
+                    .active_file_manager()
+                    .and_then(|fm| fm.entry_at_row(row_idx));
+                if let Some(e) = entry {
+                    self.state.fm_open_delete_prompt(e);
+                }
+                self.request_redraw();
+            }
+            HoverTarget::FmTransferCancel(tid) => {
+                self.state.fm_cancel_transfer(tid);
+                self.request_redraw();
+            }
+            HoverTarget::FmTransferClear => {
+                self.state.fm_clear_finished_transfers();
+                self.request_redraw();
+            }
+            HoverTarget::FmContextAction(act) => {
+                self.state.fm_handle_context_action(act);
+                self.request_redraw();
+            }
+            HoverTarget::FmPromptInput => {
+                self.state.focused_input = Some(InputFieldId::FilePromptInput);
+                self.state.caret_visible = true;
+                self.state.caret_blink_time = Instant::now();
+                let mw = 440.0f64.min(w - 40.0);
+                let start_x = (w - mw) / 2.0 + 34.0;
+                self.state.handle_input_click(
+                    InputFieldId::FilePromptInput,
+                    logical_x,
+                    start_x,
+                    click_count,
+                );
+                self.request_redraw();
+            }
+            HoverTarget::FmPromptConfirm => {
+                self.state.fm_submit_prompt();
+                self.request_redraw();
+            }
+            HoverTarget::FmPromptCancel => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    fm.prompt = None;
+                }
+                self.state.focused_input = None;
+                self.request_redraw();
+            }
             HoverTarget::ModalDialogBody => {
                 // Click within modal card background or text labels - do not close modal
             }
@@ -954,9 +1215,9 @@ impl ApplicationHandler for EvertySshApp {
         }
 
         let attr = WindowAttributes::default()
-            .with_title("EvertySSH — Универсальный SSH клиент")
-            .with_inner_size(WinitPhysicalSize::new(1120, 720))
-            .with_min_inner_size(WinitPhysicalSize::new(760, 480));
+            .with_title("EvertySSH")
+            .with_inner_size(winit::dpi::LogicalSize::new(1120.0, 720.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(760.0, 480.0));
 
         let window = Arc::new(
             event_loop
@@ -1031,6 +1292,31 @@ impl ApplicationHandler for EvertySshApp {
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
             }
+            WindowEvent::HoveredFile(_) => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    if fm.handle.is_some() {
+                        fm.drag_hovering = true;
+                        self.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    if fm.drag_hovering {
+                        fm.drag_hovering = false;
+                        self.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                if let Some(fm) = self.state.active_file_manager_mut() {
+                    fm.drag_hovering = false;
+                    if fm.handle.is_some() {
+                        self.state.fm_upload_paths(vec![path]);
+                        self.request_redraw();
+                    }
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
                 let scale_factor = self
@@ -1061,6 +1347,43 @@ impl ApplicationHandler for EvertySshApp {
                         self.state.sidebar_width = new_w;
                         self.state.resize_terminals(w, h);
                         self.request_redraw();
+                    }
+                } else if self.state.is_dragging_fm_scrollbar {
+                    let delta_y = logical_y - self.state.fm_scrollbar_drag_start_y;
+                    let start_offset = self.state.fm_scrollbar_drag_start_offset;
+                    let sb_w = self.state.sidebar_width;
+                    let hdr_h = self.state.header_height;
+                    let ftr_h = self.state.footer_height;
+                    let has_bm = !self.state.active_fm_bookmarks().is_empty();
+                    let term_w = (w - sb_w).max(0.0);
+                    let eff_w = if self.state.split_tab.is_some() {
+                        ((term_w / 2.0).floor() - 2.0).max(0.0)
+                    } else {
+                        term_w
+                    };
+                    if let Some(fm) = self.state.active_file_manager_mut() {
+                        let layout = app::FileManagerLayout::compute(
+                            sb_w,
+                            hdr_h,
+                            eff_w,
+                            h - hdr_h - ftr_h,
+                            fm.status_banner.is_some(),
+                            has_bm,
+                            fm.protocol != crate::config::HostProtocol::Ftp,
+                            fm.transfers.len(),
+                            fm.handle.is_none() && !fm.loading,
+                        );
+                        let total = fm.total_rows();
+                        let max_scroll = total.saturating_sub(layout.visible_rows);
+                        if max_scroll > 0 {
+                            let thumb = layout.scrollbar_thumb_rect(total, fm.scroll_offset);
+                            let travel = (layout.scrollbar_track.h - thumb.h).max(1.0);
+                            let delta_rows = (delta_y / travel) * (max_scroll as f64);
+                            fm.scroll_offset = (start_offset as f64 + delta_rows)
+                                .clamp(0.0, max_scroll as f64)
+                                .round() as usize;
+                            self.request_redraw();
+                        }
                     }
                 } else if self.state.is_dragging_scrollbar {
                     let delta_y = logical_y - self.state.scrollbar_drag_start_y;
@@ -1149,6 +1472,9 @@ impl ApplicationHandler for EvertySshApp {
                                 HoverTarget::SidebarSearchCommand => {
                                     Some(InputFieldId::CommandSearch)
                                 }
+                                HoverTarget::FmPathInput => Some(InputFieldId::FilePath),
+                                HoverTarget::FmFilterInput => Some(InputFieldId::FileFilter),
+                                HoverTarget::FmPromptInput => Some(InputFieldId::FilePromptInput),
                                 _ => None,
                             };
 
@@ -1156,6 +1482,22 @@ impl ApplicationHandler for EvertySshApp {
                                 self.state
                                     .open_input_context_menu(logical_x, logical_y, f_id, w, h);
                                 self.request_redraw();
+                            } else if let HoverTarget::FmRow(row_idx)
+                            | HoverTarget::FmRowDownload(row_idx)
+                            | HoverTarget::FmRowRename(row_idx)
+                            | HoverTarget::FmRowDelete(row_idx) = self.state.hover
+                            {
+                                let entry = self.state.active_file_manager_mut().and_then(|fm| {
+                                    fm.selected_row = Some(row_idx);
+                                    fm.entry_at_row(row_idx)
+                                });
+                                if let Some(e) = entry {
+                                    self.state
+                                        .fm_open_context_menu(logical_x, logical_y, e, w, h);
+                                    self.request_redraw();
+                                }
+                            } else if self.state.active_file_manager().is_some() {
+                                // Ignore terminal right-click paste inside file manager
                             } else if let Some(pos) =
                                 self.state.pos_from_coords(logical_x, logical_y)
                             {
@@ -1196,6 +1538,10 @@ impl ApplicationHandler for EvertySshApp {
                     }
                     if self.state.is_dragging_scrollbar {
                         self.state.is_dragging_scrollbar = false;
+                        self.request_redraw();
+                    }
+                    if self.state.is_dragging_fm_scrollbar {
+                        self.state.is_dragging_fm_scrollbar = false;
                         self.request_redraw();
                     }
                     if self.state.is_mouse_selecting {
@@ -1271,7 +1617,56 @@ impl ApplicationHandler for EvertySshApp {
                     }
                 }
 
+                // Sidebar vertical scroll when cursor is over sidebar
+                let scale_factor = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.scale_factor())
+                    .unwrap_or(1.0);
+                let cur_logical_x = self.cursor_pos.0 / scale_factor;
+                if cur_logical_x < self.state.sidebar_width && !self.state.is_modal_open() {
+                    let item_count = match self.state.sidebar_tab {
+                        app::SidebarTab::Hosts => self.state.filtered_hosts().len(),
+                        app::SidebarTab::Sessions => self.state.recent_sessions.len(),
+                        app::SidebarTab::Commands => self.state.command_search_results.len(),
+                        app::SidebarTab::Snippets => self.state.snippets.len(),
+                    };
+                    let item_h = match self.state.sidebar_tab {
+                        app::SidebarTab::Hosts => 64.0,
+                        app::SidebarTab::Sessions => 54.0,
+                        app::SidebarTab::Commands => 44.0,
+                        app::SidebarTab::Snippets => 62.0,
+                    };
+                    let total_h = item_count as f64 * item_h;
+                    let view_h = (self.state.last_window_h
+                        - self.state.header_height
+                        - self.state.footer_height
+                        - 90.0)
+                        .max(60.0);
+                    let max_scroll = (total_h - view_h).max(0.0);
+                    let step = (lines as f64) * 36.0;
+                    self.state.sidebar_scroll_offset =
+                        (self.state.sidebar_scroll_offset - step).clamp(0.0, max_scroll);
+                    self.request_redraw();
+                    return;
+                }
+
                 if let Some(tab) = self.state.tabs.get_mut(self.state.active_tab) {
+                    if let Some(fm) = &mut tab.file_manager {
+                        let total = fm.total_rows();
+                        let max_scroll = total.saturating_sub(4);
+                        if lines > 0 {
+                            fm.scroll_offset = fm
+                                .scroll_offset
+                                .saturating_sub(lines.unsigned_abs() as usize * 3);
+                        } else if lines < 0 {
+                            fm.scroll_offset = (fm.scroll_offset
+                                + lines.unsigned_abs() as usize * 3)
+                                .min(max_scroll);
+                        }
+                        self.request_redraw();
+                        return;
+                    }
                     if tab.terminal.is_alt_screen() {
                         let app_cursor = tab.terminal.application_cursor_keys();
                         let seq = if lines > 0 {
@@ -1316,9 +1711,11 @@ impl ApplicationHandler for EvertySshApp {
                     },
                 ..
             } => {
+                let shortcut = self.modifiers.control_key()
+                    || (cfg!(target_os = "macos") && self.modifiers.super_key());
                 // If App is Locked
                 if self.state.is_app_locked {
-                    if self.modifiers.control_key()
+                    if shortcut
                         && matches_shortcut(
                             &physical_key,
                             &logical_key,
@@ -1333,7 +1730,7 @@ impl ApplicationHandler for EvertySshApp {
                     }
                     if self.state.handle_text_navigation_key(
                         &logical_key,
-                        self.modifiers.control_key(),
+                        shortcut,
                         self.modifiers.shift_key(),
                     ) {
                         self.request_redraw();
@@ -1363,8 +1760,23 @@ impl ApplicationHandler for EvertySshApp {
                     return;
                 }
 
+                #[cfg(target_os = "macos")]
+                if self.modifiers.super_key()
+                    && matches_shortcut(
+                        &physical_key,
+                        &logical_key,
+                        KeyCode::KeyQ,
+                        "q",
+                        &["й", "Й"],
+                    )
+                {
+                    self.state.shutdown_sessions();
+                    event_loop.exit();
+                    return;
+                }
+
                 // Hotkeys
-                if self.modifiers.control_key() && self.modifiers.alt_key() {
+                if shortcut && self.modifiers.alt_key() {
                     // Ctrl+Alt+S (Split Screen Toggle)
                     if matches_shortcut(
                         &physical_key,
@@ -1377,7 +1789,7 @@ impl ApplicationHandler for EvertySshApp {
                         self.request_redraw();
                         return;
                     }
-                } else if self.modifiers.control_key() {
+                } else if shortcut {
                     if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1396,7 +1808,7 @@ impl ApplicationHandler for EvertySshApp {
                         &["с", "С"],
                     ) {
                         let copied = self.state.copy_active_selection_or_terminal();
-                        if !copied && !self.state.is_modal_open() {
+                        if !copied && self.modifiers.control_key() && !self.state.is_modal_open() {
                             self.state.send_to_active_terminal("\x03");
                         }
                         self.request_redraw();
@@ -1420,6 +1832,28 @@ impl ApplicationHandler for EvertySshApp {
                         &["ф", "Ф"],
                     ) {
                         if self.state.select_all_active_input() {
+                            self.request_redraw();
+                            return;
+                        } else if !self.state.is_modal_open() && self.state.focused_input.is_none()
+                        {
+                            if let Some(fm) = self.state.active_file_manager_mut() {
+                                fm.select_all();
+                                self.request_redraw();
+                                return;
+                            }
+                        }
+                    } else if matches_shortcut(
+                        &physical_key,
+                        &logical_key,
+                        KeyCode::KeyE,
+                        "e",
+                        &["у", "У"],
+                    ) {
+                        if !self.state.is_modal_open()
+                            && self.state.focused_input.is_none()
+                            && self.state.active_file_manager().is_some()
+                        {
+                            self.state.fm_edit_selected_file();
                             self.request_redraw();
                             return;
                         }
@@ -1494,6 +1928,18 @@ impl ApplicationHandler for EvertySshApp {
                         self.state.close_active_tab();
                         self.request_redraw();
                         return;
+                    } else if self.modifiers.shift_key()
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyF,
+                            "f",
+                            &["а", "А"],
+                        )
+                    {
+                        self.state.open_sftp_for_active_ssh_tab();
+                        self.request_redraw();
+                        return;
                     } else if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1501,7 +1947,13 @@ impl ApplicationHandler for EvertySshApp {
                         "f",
                         &["а", "А"],
                     ) {
-                        self.state.open_terminal_search();
+                        if self.state.active_file_manager().is_some() {
+                            self.state.focused_input = Some(InputFieldId::FileFilter);
+                            self.state.caret_visible = true;
+                            self.state.caret_blink_time = Instant::now();
+                        } else {
+                            self.state.open_terminal_search();
+                        }
                         self.request_redraw();
                         return;
                     }
@@ -1538,7 +1990,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -1707,7 +2159,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -1772,7 +2224,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -1820,7 +2272,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -1874,7 +2326,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -1906,12 +2358,15 @@ impl ApplicationHandler for EvertySshApp {
                             return;
                         }
                         Key::Named(NamedKey::Tab) => {
-                            let max_fields =
-                                if self.state.add_host_modal.auth_mode == AuthModeChoice::Agent {
-                                    5
-                                } else {
-                                    6
-                                };
+                            let max_fields = if self.state.add_host_modal.protocol
+                                == crate::config::HostProtocol::Ftp
+                            {
+                                6
+                            } else if self.state.add_host_modal.auth_mode == AuthModeChoice::Agent {
+                                5
+                            } else {
+                                6
+                            };
                             if self.modifiers.shift_key() {
                                 if self.state.add_host_modal.active_field == 0 {
                                     self.state.add_host_modal.active_field = max_fields - 1;
@@ -1933,7 +2388,7 @@ impl ApplicationHandler for EvertySshApp {
                         _ => {
                             if self.state.handle_text_navigation_key(
                                 &logical_key,
-                                self.modifiers.control_key(),
+                                shortcut,
                                 self.modifiers.shift_key(),
                             ) {
                                 self.request_redraw();
@@ -2010,6 +2465,171 @@ impl ApplicationHandler for EvertySshApp {
                             return;
                         }
                         _ => {}
+                    }
+                }
+
+                // File Manager Prompt Modal & Keyboard Navigation
+                if let Some(fm) = self.state.active_file_manager() {
+                    if fm.prompt.is_some() {
+                        self.state.caret_visible = true;
+                        self.state.caret_blink_time = Instant::now();
+                        match &logical_key {
+                            Key::Named(NamedKey::Escape) => {
+                                if let Some(fm) = self.state.active_file_manager_mut() {
+                                    fm.prompt = None;
+                                }
+                                self.state.focused_input = None;
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::Enter) => {
+                                self.state.fm_submit_prompt();
+                                self.request_redraw();
+                                return;
+                            }
+                            _ => {
+                                if self.state.handle_text_navigation_key(
+                                    &logical_key,
+                                    shortcut,
+                                    self.modifiers.shift_key(),
+                                ) {
+                                    self.request_redraw();
+                                    return;
+                                }
+                                if let Some(ref t) = text {
+                                    self.state.handle_key_input(t);
+                                    self.request_redraw();
+                                    return;
+                                }
+                                return;
+                            }
+                        }
+                    }
+
+                    // If Path or Filter input is focused inside File Manager
+                    if matches!(
+                        self.state.focused_input,
+                        Some(InputFieldId::FilePath) | Some(InputFieldId::FileFilter)
+                    ) {
+                        match &logical_key {
+                            Key::Named(NamedKey::Escape) => {
+                                if self.state.focused_input == Some(InputFieldId::FileFilter) {
+                                    if let Some(fm) = self.state.active_file_manager_mut() {
+                                        fm.filter_input.set("");
+                                        fm.scroll_offset = 0;
+                                    }
+                                }
+                                self.state.focused_input = None;
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::Enter) => {
+                                self.state.handle_key_input("\r");
+                                self.request_redraw();
+                                return;
+                            }
+                            _ => {
+                                if self.state.handle_text_navigation_key(
+                                    &logical_key,
+                                    shortcut,
+                                    self.modifiers.shift_key(),
+                                ) {
+                                    self.request_redraw();
+                                    return;
+                                }
+                                if let Some(ref t) = text {
+                                    self.state.handle_key_input(t);
+                                    self.request_redraw();
+                                    return;
+                                }
+                                return;
+                            }
+                        }
+                    }
+
+                    // Direct keyboard navigation in File Manager list
+                    if !self.state.is_modal_open() && self.state.focused_input.is_none() {
+                        match &logical_key {
+                            Key::Named(NamedKey::ArrowDown) => {
+                                if let Some(fm) = self.state.active_file_manager_mut() {
+                                    let total = fm.total_rows();
+                                    if total > 0 {
+                                        let next = fm
+                                            .selected_row
+                                            .map(|r| (r + 1).min(total - 1))
+                                            .unwrap_or(0);
+                                        fm.selected_row = Some(next);
+                                        if next >= fm.scroll_offset + 12 {
+                                            fm.scroll_offset = next.saturating_sub(11);
+                                        }
+                                    }
+                                }
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::ArrowUp) => {
+                                if let Some(fm) = self.state.active_file_manager_mut() {
+                                    let total = fm.total_rows();
+                                    if total > 0 {
+                                        let next = fm
+                                            .selected_row
+                                            .map(|r| r.saturating_sub(1))
+                                            .unwrap_or(0);
+                                        fm.selected_row = Some(next);
+                                        if next < fm.scroll_offset {
+                                            fm.scroll_offset = next;
+                                        }
+                                    }
+                                }
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::Enter) => {
+                                if let Some(r) = self
+                                    .state
+                                    .active_file_manager()
+                                    .and_then(|fm| fm.selected_row)
+                                {
+                                    self.state.fm_activate_row(r);
+                                    self.request_redraw();
+                                }
+                                return;
+                            }
+                            Key::Named(NamedKey::Backspace) => {
+                                self.state.fm_go_up();
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::F5) => {
+                                self.state.fm_refresh();
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::F2) => {
+                                let entry = self.state.active_file_manager().and_then(|fm| {
+                                    fm.selected_row.and_then(|r| fm.entry_at_row(r))
+                                });
+                                if let Some(e) = entry {
+                                    self.state.fm_open_rename_prompt(e);
+                                    self.request_redraw();
+                                }
+                                return;
+                            }
+                            Key::Named(NamedKey::Delete) => {
+                                self.state.fm_open_delete_selected_prompt();
+                                self.request_redraw();
+                                return;
+                            }
+                            Key::Named(NamedKey::Escape) => {
+                                if let Some(fm) = self.state.active_file_manager_mut() {
+                                    fm.context_menu = None;
+                                    fm.clear_selection();
+                                }
+                                self.request_redraw();
+                                return;
+                            }
+                            _ => return,
+                        }
                     }
                 }
 

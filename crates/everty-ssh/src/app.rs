@@ -1,10 +1,15 @@
 mod dialogs;
+pub mod files;
 mod history;
 #[cfg(test)]
 mod regression_tests;
 mod sessions;
 mod settings;
 use crate::config_store::ConfigStore;
+pub use files::{
+    FileContextAction, FileContextMenu, FileManagerLayout, FileManagerState, FilePromptKind,
+    FilePromptModal, FileSortBy, RectF,
+};
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -676,6 +681,9 @@ pub enum InputFieldId {
     SettingsBackup(usize),
     LockPassword,
     TerminalSearch,
+    FilePath,
+    FileFilter,
+    FilePromptInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1006,6 +1014,7 @@ pub enum HoverTarget {
     CommandItem(usize),
     SnippetItem(usize),
     ModalField(usize),
+    ModalProtocol(crate::config::HostProtocol),
     ModalAuthMode(AuthModeChoice),
     ModalBrowseKey,
     ModalGenerateKey,
@@ -1075,6 +1084,7 @@ pub enum HoverTarget {
     SettingsRemovePassword,
     SettingsExportJson,
     SettingsImportJson,
+    SettingsImportSshConfig,
     SettingsSaveGeneral,
     SettingsToggleConfirmDelete,
     SettingsToggleHistory,
@@ -1102,6 +1112,37 @@ pub enum HoverTarget {
     TerminalSplitBtn,
     TerminalSplitClose,
     SplitTerminalArea,
+    TerminalOpenSftp,
+    // File Manager (SFTP / FTP)
+    FmBack,
+    FmForward,
+    FmUp,
+    FmHome,
+    FmRefresh,
+    FmUpload,
+    FmDownload,
+    FmMkdir,
+    FmToggleHidden,
+    FmPathInput,
+    FmFilterInput,
+    FmStatusClose,
+    FmSort(FileSortBy),
+    FmRow(usize),
+    FmRowDownload(usize),
+    FmRowRename(usize),
+    FmRowDelete(usize),
+    FmTransferCancel(u64),
+    FmTransferClear,
+    FmContextAction(FileContextAction),
+    FmPromptInput,
+    FmPromptConfirm,
+    FmPromptCancel,
+    FmBookmarkToggle,
+    FmBookmarkJump(usize),
+    FmOpenTerminal,
+    FmBreadcrumb(usize),
+    FmScrollbarThumb,
+    FmScrollbarTrack,
 }
 
 #[derive(Debug, Clone)]
@@ -1109,6 +1150,7 @@ pub struct AddHostModal {
     pub is_open: bool,
     pub is_editing: bool,
     pub editing_id: Option<String>,
+    pub protocol: crate::config::HostProtocol,
     pub name: TextInput,
     pub hostname: TextInput,
     pub port: TextInput,
@@ -1132,6 +1174,7 @@ impl Default for AddHostModal {
             is_open: false,
             is_editing: false,
             editing_id: None,
+            protocol: crate::config::HostProtocol::Ssh,
             name: TextInput::default(),
             hostname: TextInput::default(),
             port: TextInput::new("22"),
@@ -1186,6 +1229,11 @@ pub enum AppEvent {
         old_line: Option<usize>,
         response_tx: tokio::sync::oneshot::Sender<bool>,
     },
+    File(crate::transfer::FileEvent),
+    FileConnectedHandle {
+        session_id: String,
+        handle: crate::transfer::FileSessionHandle,
+    },
 }
 
 pub struct SessionTab {
@@ -1195,6 +1243,7 @@ pub struct SessionTab {
     pub username: String,
     pub terminal: Terminal,
     pub handle: Option<SshSessionHandle>,
+    pub file_manager: Option<FileManagerState>,
     pub status: String,
     pub host_id: Option<String>,
     pub host_config: Option<HostConfig>,
@@ -1268,6 +1317,10 @@ pub struct AppState {
     pub is_dragging_scrollbar: bool,
     pub scrollbar_drag_start_y: f64,
     pub scrollbar_drag_start_offset: usize,
+    pub is_dragging_fm_scrollbar: bool,
+    pub fm_scrollbar_drag_start_y: f64,
+    pub fm_scrollbar_drag_start_offset: usize,
+    pub sidebar_scroll_offset: f64,
 
     // Input Drag Selection
     pub is_input_selecting: bool,
@@ -1370,6 +1423,10 @@ impl AppState {
             is_dragging_scrollbar: false,
             scrollbar_drag_start_y: 0.0,
             scrollbar_drag_start_offset: 0,
+            is_dragging_fm_scrollbar: false,
+            fm_scrollbar_drag_start_y: 0.0,
+            fm_scrollbar_drag_start_offset: 0,
+            sidebar_scroll_offset: 0.0,
             is_input_selecting: false,
             input_select_anchor: 0,
             input_select_field: None,
@@ -1808,6 +1865,13 @@ impl AppState {
                                 {
                                     new_hover = HoverTarget::SettingsImportJson;
                                     cursor = CursorIcon::Pointer;
+                                } else if x >= modal_x + 252.0
+                                    && x <= modal_x + 482.0
+                                    && y >= imp_y
+                                    && y <= imp_y + 30.0
+                                {
+                                    new_hover = HoverTarget::SettingsImportSshConfig;
+                                    cursor = CursorIcon::Pointer;
                                 }
                             }
                             SettingsTab::General => {
@@ -2101,7 +2165,7 @@ impl AppState {
         // 1. Modal Add Host
         if self.add_host_modal.is_open {
             let modal_w = 540.0f64.min(w - 40.0);
-            let modal_h = 540.0f64.min(h - 40.0);
+            let modal_h = 568.0f64.min(h - 40.0);
             let modal_x = (w - modal_w) / 2.0;
             let modal_y = (h - modal_h) / 2.0;
 
@@ -2114,8 +2178,23 @@ impl AppState {
                     new_hover = HoverTarget::ModalClose;
                     cursor = CursorIcon::Pointer;
                 } else {
-                    // Fields
-                    let mut f_y = modal_y + 60.0;
+                    // Protocol row (SSH | SFTP | FTP)
+                    let mut f_y = modal_y + 54.0;
+                    let mut proto_x = modal_x + 160.0;
+                    for proto in [
+                        crate::config::HostProtocol::Ssh,
+                        crate::config::HostProtocol::Sftp,
+                        crate::config::HostProtocol::Ftp,
+                    ] {
+                        if x >= proto_x && x <= proto_x + 90.0 && y >= f_y && y <= f_y + 28.0 {
+                            new_hover = HoverTarget::ModalProtocol(proto);
+                            cursor = CursorIcon::Pointer;
+                        }
+                        proto_x += 98.0;
+                    }
+                    f_y += 36.0;
+
+                    // Fields (Name, Host, Port, User, Group)
                     for idx in 0..5 {
                         if x >= modal_x + 24.0
                             && x <= modal_x + modal_w - 24.0
@@ -2128,25 +2207,29 @@ impl AppState {
                         f_y += 38.0;
                     }
 
-                    // Auth buttons
-                    let mut btn_x = modal_x + 160.0;
-                    let modes = [
-                        AuthModeChoice::Agent,
-                        AuthModeChoice::Key,
-                        AuthModeChoice::Password,
-                    ];
-                    for mode in modes {
-                        if x >= btn_x && x <= btn_x + 90.0 && y >= f_y && y <= f_y + 28.0 {
-                            new_hover = HoverTarget::ModalAuthMode(mode);
-                            cursor = CursorIcon::Pointer;
+                    let is_ftp = self.add_host_modal.protocol == crate::config::HostProtocol::Ftp;
+
+                    if !is_ftp {
+                        // Auth buttons
+                        let mut btn_x = modal_x + 160.0;
+                        let modes = [
+                            AuthModeChoice::Agent,
+                            AuthModeChoice::Key,
+                            AuthModeChoice::Password,
+                        ];
+                        for mode in modes {
+                            if x >= btn_x && x <= btn_x + 90.0 && y >= f_y && y <= f_y + 28.0 {
+                                new_hover = HoverTarget::ModalAuthMode(mode);
+                                cursor = CursorIcon::Pointer;
+                            }
+                            btn_x += 98.0;
                         }
-                        btn_x += 98.0;
+                        f_y += 38.0;
                     }
-                    f_y += 38.0;
 
                     // Key/Password Field
-                    if self.add_host_modal.auth_mode != AuthModeChoice::Agent {
-                        if self.add_host_modal.auth_mode == AuthModeChoice::Key {
+                    if is_ftp || self.add_host_modal.auth_mode != AuthModeChoice::Agent {
+                        if !is_ftp && self.add_host_modal.auth_mode == AuthModeChoice::Key {
                             let input_w = modal_w - 160.0 - 180.0;
                             if x >= modal_x + 24.0
                                 && x <= modal_x + 160.0 + input_w
@@ -2196,49 +2279,55 @@ impl AppState {
                                 cursor = CursorIcon::Text;
                             }
                         }
-                    }
-
-                    // Jump Host row
-                    f_y += 38.0;
-                    if x >= modal_x + 160.0 && x <= modal_x + 260.0 && y >= f_y && y <= f_y + 28.0 {
-                        new_hover = HoverTarget::ModalToggleJumpHost;
-                        cursor = CursorIcon::Pointer;
-                    } else if self.add_host_modal.use_jump_host {
-                        if x >= modal_x + 270.0
-                            && x <= modal_x + 300.0
-                            && y >= f_y
-                            && y <= f_y + 28.0
-                        {
-                            new_hover = HoverTarget::ModalJumpHostPrev;
-                            cursor = CursorIcon::Pointer;
-                        } else if x >= modal_x + modal_w - 54.0
-                            && x <= modal_x + modal_w - 24.0
-                            && y >= f_y
-                            && y <= f_y + 28.0
-                        {
-                            new_hover = HoverTarget::ModalJumpHostNext;
-                            cursor = CursorIcon::Pointer;
-                        } else if x > modal_x + 300.0
-                            && x < modal_x + modal_w - 54.0
-                            && y >= f_y
-                            && y <= f_y + 28.0
-                        {
-                            new_hover = HoverTarget::ModalJumpHostNext;
-                            cursor = CursorIcon::Pointer;
-                        }
-                    }
-
-                    if self.add_host_modal.use_jump_host
-                        && self.add_host_modal.jump_host_id.is_none()
-                    {
                         f_y += 38.0;
+                    }
+
+                    // Jump Host row (SSH / SFTP only)
+                    if !is_ftp {
                         if x >= modal_x + 160.0
-                            && x <= modal_x + modal_w - 24.0
+                            && x <= modal_x + 260.0
                             && y >= f_y
-                            && y <= f_y + 32.0
+                            && y <= f_y + 28.0
                         {
-                            new_hover = HoverTarget::ModalField(6);
-                            cursor = CursorIcon::Text;
+                            new_hover = HoverTarget::ModalToggleJumpHost;
+                            cursor = CursorIcon::Pointer;
+                        } else if self.add_host_modal.use_jump_host {
+                            if x >= modal_x + 270.0
+                                && x <= modal_x + 300.0
+                                && y >= f_y
+                                && y <= f_y + 28.0
+                            {
+                                new_hover = HoverTarget::ModalJumpHostPrev;
+                                cursor = CursorIcon::Pointer;
+                            } else if x >= modal_x + modal_w - 54.0
+                                && x <= modal_x + modal_w - 24.0
+                                && y >= f_y
+                                && y <= f_y + 28.0
+                            {
+                                new_hover = HoverTarget::ModalJumpHostNext;
+                                cursor = CursorIcon::Pointer;
+                            } else if x > modal_x + 300.0
+                                && x < modal_x + modal_w - 54.0
+                                && y >= f_y
+                                && y <= f_y + 28.0
+                            {
+                                new_hover = HoverTarget::ModalJumpHostNext;
+                                cursor = CursorIcon::Pointer;
+                            }
+                        }
+
+                        if self.add_host_modal.use_jump_host
+                            && self.add_host_modal.jump_host_id.is_none()
+                        {
+                            f_y += 38.0;
+                            if x >= modal_x + 160.0
+                                && x <= modal_x + modal_w - 24.0
+                                && y >= f_y
+                                && y <= f_y + 32.0
+                            {
+                                new_hover = HoverTarget::ModalField(6);
+                                cursor = CursorIcon::Text;
+                            }
                         }
                     }
 
@@ -2388,8 +2477,8 @@ impl AppState {
                                     cursor = CursorIcon::Text;
                                 }
                             } else {
-                                let item_rel_y = rel_y - 42.0;
-                                if item_rel_y >= 0.0 {
+                                let item_rel_y = rel_y - 42.0 + self.sidebar_scroll_offset;
+                                if rel_y >= 42.0 && item_rel_y >= 0.0 {
                                     let item_idx = (item_rel_y / 64.0) as usize;
                                     let card_y = item_rel_y % 64.0;
                                     let filtered = self.filtered_hosts();
@@ -2419,7 +2508,7 @@ impl AppState {
                             }
                         }
                         SidebarTab::Sessions => {
-                            let item_idx = (rel_y / 54.0) as usize;
+                            let item_idx = ((rel_y + self.sidebar_scroll_offset) / 54.0) as usize;
                             if item_idx < self.recent_sessions.len() {
                                 new_hover = HoverTarget::SessionCard(item_idx);
                                 cursor = CursorIcon::Pointer;
@@ -2431,7 +2520,8 @@ impl AppState {
                                 new_hover = HoverTarget::SidebarSearchCommand;
                                 cursor = CursorIcon::Text;
                             } else {
-                                let item_idx = ((rel_y - search_box_h) / 44.0) as usize;
+                                let item_idx = ((rel_y - search_box_h + self.sidebar_scroll_offset)
+                                    / 44.0) as usize;
                                 if item_idx < self.command_search_results.len() {
                                     new_hover = HoverTarget::CommandItem(item_idx);
                                     cursor = CursorIcon::Pointer;
@@ -2448,8 +2538,8 @@ impl AppState {
                                     cursor = CursorIcon::Text;
                                 }
                             } else {
-                                let item_rel_y = rel_y - 42.0;
-                                if item_rel_y >= 0.0 {
+                                let item_rel_y = rel_y - 42.0 + self.sidebar_scroll_offset;
+                                if rel_y >= 42.0 && item_rel_y >= 0.0 {
                                     let item_idx = (item_rel_y / 62.0) as usize;
                                     let card_y = item_rel_y % 62.0;
                                     if item_idx < self.snippets.len() && card_y <= 56.0 {
@@ -2580,6 +2670,277 @@ impl AppState {
                     None => continue,
                 };
 
+                // File Manager Tab Hit-Testing (SFTP / FTP)
+                if let Some(fm) = &tab.file_manager {
+                    let is_disconnected = fm.handle.is_none() && !fm.loading;
+
+                    // 1. Prompt modal overlay (on active file manager)
+                    if is_active {
+                        if let Some(prompt) = &fm.prompt {
+                            let mw = 440.0f64.min(w - 40.0);
+                            let is_del = matches!(
+                                prompt.kind,
+                                FilePromptKind::ConfirmDelete { .. }
+                                    | FilePromptKind::ConfirmDeleteMany { .. }
+                            );
+                            let mh = if is_del { 185.0 } else { 195.0 };
+                            let mx = (w - mw) / 2.0;
+                            let my = (h - mh) / 2.0;
+                            if x >= mx && x <= mx + mw && y >= my && y <= my + mh {
+                                new_hover = HoverTarget::ModalDialogBody;
+                                cursor = CursorIcon::Default;
+                                if !is_del
+                                    && x >= mx + 24.0
+                                    && x <= mx + mw - 24.0
+                                    && y >= my + 78.0
+                                    && y <= my + 110.0
+                                {
+                                    new_hover = HoverTarget::FmPromptInput;
+                                    cursor = CursorIcon::Text;
+                                }
+                                let btn_y = my + mh - 48.0;
+                                if y >= btn_y && y <= btn_y + 32.0 {
+                                    if x >= mx + mw - 230.0 && x <= mx + mw - 126.0 {
+                                        new_hover = HoverTarget::FmPromptCancel;
+                                        cursor = CursorIcon::Pointer;
+                                    } else if x >= mx + mw - 118.0 && x <= mx + mw - 24.0 {
+                                        new_hover = HoverTarget::FmPromptConfirm;
+                                        cursor = CursorIcon::Pointer;
+                                    }
+                                }
+                                break;
+                            }
+                            new_hover = HoverTarget::None;
+                            break;
+                        }
+
+                        // 2. Context menu overlay
+                        if let Some(cm) = &fm.context_menu {
+                            let menu_w = 205.0;
+                            let item_h = 30.0;
+                            let actions: Vec<FileContextAction> = if cm.is_dir {
+                                vec![
+                                    FileContextAction::OpenOrDownload,
+                                    FileContextAction::CopyPath,
+                                    FileContextAction::Rename,
+                                    FileContextAction::Chmod,
+                                    FileContextAction::Delete,
+                                ]
+                            } else {
+                                vec![
+                                    FileContextAction::OpenOrDownload,
+                                    FileContextAction::EditInEditor,
+                                    FileContextAction::CopyPath,
+                                    FileContextAction::Rename,
+                                    FileContextAction::Chmod,
+                                    FileContextAction::Delete,
+                                ]
+                            };
+                            let menu_h = (actions.len() as f64) * item_h + 8.0;
+                            if x >= cm.x && x <= cm.x + menu_w && y >= cm.y && y <= cm.y + menu_h {
+                                let rel = ((y - cm.y - 4.0) / item_h).floor() as isize;
+                                if rel >= 0 && (rel as usize) < actions.len() {
+                                    new_hover = HoverTarget::FmContextAction(actions[rel as usize]);
+                                    cursor = CursorIcon::Pointer;
+                                }
+                                break;
+                            }
+                        }
+                    }
+
+                    // 3. Disconnected Reconnect / Close Banner at bottom
+                    if is_disconnected {
+                        let banner_y = h - self.footer_height - 44.0;
+                        let banner_h = 38.0;
+                        if y >= banner_y && y <= banner_y + banner_h {
+                            let close_btn_w = if pw >= 480.0 { 92.0 } else { 32.0 };
+                            let close_x = px_start + pw - 12.0 - close_btn_w;
+                            let recon_btn_w = if pw >= 540.0 {
+                                180.0
+                            } else if pw >= 360.0 {
+                                105.0
+                            } else {
+                                32.0
+                            };
+                            let recon_x = close_x - 6.0 - recon_btn_w;
+                            if x >= close_x && x <= close_x + close_btn_w {
+                                new_hover = HoverTarget::TerminalCloseTab(tab_idx);
+                                cursor = CursorIcon::Pointer;
+                                break;
+                            } else if x >= recon_x && x <= recon_x + recon_btn_w {
+                                new_hover = HoverTarget::TerminalReconnect(tab_idx);
+                                cursor = CursorIcon::Pointer;
+                                break;
+                            }
+                        }
+                    }
+
+                    if !is_active {
+                        new_hover = HoverTarget::SplitTerminalArea;
+                        cursor = CursorIcon::Pointer;
+                        break;
+                    }
+
+                    let bookmarks = tab
+                        .host_id
+                        .as_ref()
+                        .and_then(|hid| self.hosts_doc.hosts.iter().find(|h| &h.id == hid))
+                        .map(|h| h.bookmarks.as_slice())
+                        .unwrap_or(&[]);
+                    let layout = FileManagerLayout::compute(
+                        px_start,
+                        header_h,
+                        pw,
+                        h - header_h - self.footer_height,
+                        fm.status_banner.is_some(),
+                        !bookmarks.is_empty(),
+                        fm.protocol != crate::config::HostProtocol::Ftp,
+                        fm.transfers.len(),
+                        is_disconnected,
+                    );
+
+                    if layout.back_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmBack;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.fwd_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmForward;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.up_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmUp;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.home_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmHome;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.refresh_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmRefresh;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.bookmark_btn.is_some_and(|r| r.contains(x, y)) {
+                        new_hover = HoverTarget::FmBookmarkToggle;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.open_term_btn.is_some_and(|r| r.contains(x, y)) {
+                        new_hover = HoverTarget::FmOpenTerminal;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.upload_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmUpload;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.download_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmDownload;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.mkdir_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmMkdir;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.hidden_btn.contains(x, y) {
+                        new_hover = HoverTarget::FmToggleHidden;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.path_input.contains(x, y) {
+                        let mut hit_crumb = false;
+                        if self.focused_input != Some(InputFieldId::FilePath) {
+                            for (idx, (_, _, cr)) in
+                                layout.breadcrumb_rects(&fm.current_path).iter().enumerate()
+                            {
+                                if cr.contains(x, y) {
+                                    new_hover = HoverTarget::FmBreadcrumb(idx);
+                                    cursor = CursorIcon::Pointer;
+                                    hit_crumb = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !hit_crumb {
+                            new_hover = HoverTarget::FmPathInput;
+                            cursor = CursorIcon::Text;
+                        }
+                    } else if layout.filter_input.contains(x, y) {
+                        new_hover = HoverTarget::FmFilterInput;
+                        cursor = CursorIcon::Text;
+                    } else if layout.bookmarks_bar.is_some_and(|r| r.contains(x, y)) {
+                        for (idx, (_, br)) in
+                            layout.bookmark_pill_rects(bookmarks).iter().enumerate()
+                        {
+                            if br.contains(x, y) {
+                                new_hover = HoverTarget::FmBookmarkJump(idx);
+                                cursor = CursorIcon::Pointer;
+                                break;
+                            }
+                        }
+                    } else if layout.status_close_btn.is_some_and(|r| r.contains(x, y)) {
+                        new_hover = HoverTarget::FmStatusClose;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.col_name.contains(x, y) {
+                        new_hover = HoverTarget::FmSort(FileSortBy::Name);
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.col_size.contains(x, y) {
+                        new_hover = HoverTarget::FmSort(FileSortBy::Size);
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.col_modified.is_some_and(|r| r.contains(x, y)) {
+                        new_hover = HoverTarget::FmSort(FileSortBy::Modified);
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.transfer_clear_btn.is_some_and(|r| r.contains(x, y)) {
+                        new_hover = HoverTarget::FmTransferClear;
+                        cursor = CursorIcon::Pointer;
+                    } else if layout.transfer_drawer.is_some_and(|r| r.contains(x, y)) {
+                        for (idx, tr_item) in fm
+                            .transfers
+                            .iter()
+                            .take(layout.visible_transfers)
+                            .enumerate()
+                        {
+                            if matches!(
+                                tr_item.state,
+                                crate::transfer::TransferState::Running
+                                    | crate::transfer::TransferState::Queued
+                            ) && layout.transfer_cancel_rect(idx).contains(x, y)
+                            {
+                                new_hover = HoverTarget::FmTransferCancel(tr_item.id);
+                                cursor = CursorIcon::Pointer;
+                                break;
+                            }
+                        }
+                    } else if x >= layout.scrollbar_track.x - 3.0
+                        && x <= layout.scrollbar_track.x + layout.scrollbar_track.w + 3.0
+                        && y >= layout.scrollbar_track.y
+                        && y <= layout.scrollbar_track.y + layout.scrollbar_track.h
+                    {
+                        let thumb = layout.scrollbar_thumb_rect(fm.total_rows(), fm.scroll_offset);
+                        if y >= thumb.y && y <= thumb.y + thumb.h {
+                            new_hover = HoverTarget::FmScrollbarThumb;
+                            cursor = CursorIcon::Default;
+                        } else {
+                            new_hover = HoverTarget::FmScrollbarTrack;
+                            cursor = CursorIcon::Pointer;
+                        }
+                    } else if layout.list_area.contains(x, y) {
+                        let rel_row =
+                            ((y - layout.list_area.y) / layout.row_height).floor() as usize;
+                        let abs_row = fm.scroll_offset + rel_row;
+                        let total = fm.total_rows();
+                        if abs_row < total {
+                            let row_y = layout.list_area.y + (rel_row as f64) * layout.row_height;
+                            let is_parent = fm.has_parent_row() && abs_row == 0;
+                            if !is_parent {
+                                let (dl_r, ren_r, del_r) = layout.row_action_rects(row_y);
+                                if dl_r.contains(x, y) {
+                                    new_hover = HoverTarget::FmRowDownload(abs_row);
+                                    cursor = CursorIcon::Pointer;
+                                } else if ren_r.contains(x, y) {
+                                    new_hover = HoverTarget::FmRowRename(abs_row);
+                                    cursor = CursorIcon::Pointer;
+                                } else if del_r.contains(x, y) {
+                                    new_hover = HoverTarget::FmRowDelete(abs_row);
+                                    cursor = CursorIcon::Pointer;
+                                } else {
+                                    new_hover = HoverTarget::FmRow(abs_row);
+                                    cursor = CursorIcon::Pointer;
+                                }
+                            } else {
+                                new_hover = HoverTarget::FmRow(abs_row);
+                                cursor = CursorIcon::Pointer;
+                            }
+                        }
+                    }
+                    break;
+                }
+
                 // A. Disconnected Tab -> Reconnect / Close Banner at bottom
                 if tab.handle.is_none() {
                     let banner_y = h - self.footer_height - 44.0;
@@ -2617,12 +2978,18 @@ impl AppState {
                     let bar_h = 30.0;
                     if y >= bar_y && y <= bar_y + bar_h {
                         if is_active && pw >= 320.0 {
+                            let sftp_rect_x = px_start + pw - 246.0;
+                            let sftp_rect_w = 70.0;
                             let search_rect_x = px_start + pw - 170.0;
                             let search_rect_w = 80.0;
                             let split_rect_x = px_start + pw - 84.0;
                             let split_rect_w = 76.0;
 
-                            if x >= search_rect_x && x <= search_rect_x + search_rect_w {
+                            if pw >= 390.0 && x >= sftp_rect_x && x <= sftp_rect_x + sftp_rect_w {
+                                new_hover = HoverTarget::TerminalOpenSftp;
+                                cursor = CursorIcon::Pointer;
+                                break;
+                            } else if x >= search_rect_x && x <= search_rect_x + search_rect_w {
                                 new_hover = HoverTarget::TerminalSearchOpenBtn;
                                 cursor = CursorIcon::Pointer;
                                 break;
@@ -2633,7 +3000,9 @@ impl AppState {
                             }
                         }
 
-                        let right_reserved = if is_active && pw >= 320.0 {
+                        let right_reserved = if is_active && pw >= 390.0 {
+                            256.0
+                        } else if is_active && pw >= 320.0 {
                             180.0
                         } else {
                             12.0
@@ -2854,6 +3223,9 @@ impl AppState {
             || self.settings_modal.as_ref().map_or(false, |m| m.is_open)
             || self.palette_open
             || self.search_state.is_open
+            || self
+                .active_file_manager()
+                .is_some_and(|fm| fm.prompt.is_some())
     }
 
     pub fn start_input_selection(&mut self, fid: InputFieldId, anchor: usize, origin_x: f64) {
@@ -3344,6 +3716,17 @@ impl AppState {
                         copied_feedback: false,
                     });
                 }
+                AppEvent::File(ev) => {
+                    self.handle_file_event(ev);
+                }
+                AppEvent::FileConnectedHandle { session_id, handle } => {
+                    self.pending_connections.remove(&session_id);
+                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == session_id) {
+                        if let Some(fm) = &mut tab.file_manager {
+                            fm.handle = Some(handle);
+                        }
+                    }
+                }
             }
         }
         self.advance_host_key_prompt();
@@ -3623,7 +4006,7 @@ impl AppState {
             return;
         }
 
-        // 2.5 If a sidebar search input is focused
+        // 2.5 If a sidebar search or file manager input is focused
         if let Some(field_id) = self.focused_input {
             for ch in text.chars() {
                 if ch == '\r' || ch == '\n' {
@@ -3643,6 +4026,19 @@ impl AppState {
                             self.send_to_active_terminal(&to_send);
                             return;
                         }
+                    } else if field_id == InputFieldId::FilePath {
+                        let target = self
+                            .active_file_manager()
+                            .map(|fm| fm.path_input.text.trim().to_string())
+                            .unwrap_or_default();
+                        self.focused_input = None;
+                        if !target.is_empty() {
+                            self.fm_navigate(target, true);
+                        }
+                        return;
+                    } else if field_id == InputFieldId::FilePromptInput {
+                        self.fm_submit_prompt();
+                        return;
                     }
                     self.focused_input = None;
                     return;
@@ -3654,6 +4050,11 @@ impl AppState {
                         self.refresh_snippets();
                     } else if field_id == InputFieldId::CommandSearch {
                         self.refresh_command_search();
+                    } else if field_id == InputFieldId::FileFilter {
+                        if let Some(fm) = self.active_file_manager_mut() {
+                            fm.scroll_offset = 0;
+                            fm.selected_row = None;
+                        }
                     }
                 } else if !ch.is_control() {
                     if let Some(inp) = self.get_text_input_mut(field_id) {
@@ -3663,9 +4064,18 @@ impl AppState {
                         self.refresh_snippets();
                     } else if field_id == InputFieldId::CommandSearch {
                         self.refresh_command_search();
+                    } else if field_id == InputFieldId::FileFilter {
+                        if let Some(fm) = self.active_file_manager_mut() {
+                            fm.scroll_offset = 0;
+                            fm.selected_row = None;
+                        }
                     }
                 }
             }
+            return;
+        }
+
+        if self.active_file_manager().is_some() {
             return;
         }
 
@@ -4208,8 +4618,81 @@ impl AppState {
             )),
             HoverTarget::SplitTerminalArea => std::borrow::Cow::Borrowed(tr(
                 lang,
-                "Активировать этот терминал",
-                "Activate this terminal",
+                "Активировать эту вкладку",
+                "Activate this pane",
+            )),
+            HoverTarget::TerminalOpenSftp => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Открыть файловый менеджер SFTP (Ctrl+Shift+F)",
+                "Open SFTP File Manager (Ctrl+Shift+F)",
+            )),
+            HoverTarget::FmBack => std::borrow::Cow::Borrowed(tr(lang, "Назад", "Back")),
+            HoverTarget::FmForward => std::borrow::Cow::Borrowed(tr(lang, "Вперёд", "Forward")),
+            HoverTarget::FmUp => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "На уровень вверх (Backspace)",
+                "Parent folder (Backspace)",
+            )),
+            HoverTarget::FmHome => {
+                std::borrow::Cow::Borrowed(tr(lang, "Домашний каталог", "Home directory"))
+            }
+            HoverTarget::FmRefresh => {
+                std::borrow::Cow::Borrowed(tr(lang, "Обновить список (F5)", "Refresh (F5)"))
+            }
+            HoverTarget::FmUpload => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Загрузить файлы на сервер (или перетащите в окно)",
+                "Upload files to server (or drag & drop)",
+            )),
+            HoverTarget::FmDownload => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Скачать выбранный файл или папку",
+                "Download selected file or folder",
+            )),
+            HoverTarget::FmMkdir => {
+                std::borrow::Cow::Borrowed(tr(lang, "Создать новую папку", "Create new folder"))
+            }
+            HoverTarget::FmToggleHidden => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Показать / скрыть скрытые файлы (.*)",
+                "Show / hide dotfiles (.*)",
+            )),
+            HoverTarget::FmRowDownload(_) => {
+                std::borrow::Cow::Borrowed(tr(lang, "Скачать", "Download"))
+            }
+            HoverTarget::FmRowRename(_) => {
+                std::borrow::Cow::Borrowed(tr(lang, "Переименовать (F2)", "Rename (F2)"))
+            }
+            HoverTarget::FmRowDelete(_) => {
+                std::borrow::Cow::Borrowed(tr(lang, "Удалить (Delete)", "Delete (Delete)"))
+            }
+            HoverTarget::FmTransferCancel(_) => {
+                std::borrow::Cow::Borrowed(tr(lang, "Отменить передачу", "Cancel transfer"))
+            }
+            HoverTarget::SettingsImportSshConfig => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Импортировать серверы из системного ~/.ssh/config",
+                "Import hosts from ~/.ssh/config",
+            )),
+            HoverTarget::FmBookmarkToggle => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Закрепить / убрать текущую папку в закладках",
+                "Pin / unpin current folder bookmark",
+            )),
+            HoverTarget::FmBookmarkJump(_) => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Перейти в закреплённую папку",
+                "Jump to bookmarked folder",
+            )),
+            HoverTarget::FmOpenTerminal => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Открыть SSH терминал в этой папке (cd)",
+                "Open SSH terminal in this folder (cd)",
+            )),
+            HoverTarget::FmTransferClear => std::borrow::Cow::Borrowed(tr(
+                lang,
+                "Очистить завершённые передачи",
+                "Clear completed transfers",
             )),
             _ => return None,
         };
@@ -4273,6 +4756,22 @@ impl AppState {
             InputFieldId::SettingsBackup(_) => None,
             InputFieldId::LockPassword => Some(&mut self.lock_password_input),
             InputFieldId::TerminalSearch => Some(&mut self.search_state.query),
+            InputFieldId::FilePath => self
+                .tabs
+                .get_mut(self.active_tab)
+                .and_then(|t| t.file_manager.as_mut())
+                .map(|fm| &mut fm.path_input),
+            InputFieldId::FileFilter => self
+                .tabs
+                .get_mut(self.active_tab)
+                .and_then(|t| t.file_manager.as_mut())
+                .map(|fm| &mut fm.filter_input),
+            InputFieldId::FilePromptInput => self
+                .tabs
+                .get_mut(self.active_tab)
+                .and_then(|t| t.file_manager.as_mut())
+                .and_then(|fm| fm.prompt.as_mut())
+                .map(|p| &mut p.input),
         }
     }
 
@@ -4330,6 +4829,22 @@ impl AppState {
             InputFieldId::SettingsBackup(_) => None,
             InputFieldId::LockPassword => Some(&self.lock_password_input),
             InputFieldId::TerminalSearch => Some(&self.search_state.query),
+            InputFieldId::FilePath => self
+                .tabs
+                .get(self.active_tab)
+                .and_then(|t| t.file_manager.as_ref())
+                .map(|fm| &fm.path_input),
+            InputFieldId::FileFilter => self
+                .tabs
+                .get(self.active_tab)
+                .and_then(|t| t.file_manager.as_ref())
+                .map(|fm| &fm.filter_input),
+            InputFieldId::FilePromptInput => self
+                .tabs
+                .get(self.active_tab)
+                .and_then(|t| t.file_manager.as_ref())
+                .and_then(|fm| fm.prompt.as_ref())
+                .map(|p| &p.input),
         }
     }
 
@@ -4680,6 +5195,7 @@ mod tests {
             status: "🟢 Connected".into(),
             terminal: Terminal::new(80, 24, 100),
             handle: None,
+            file_manager: None,
             host_id: None,
             host_config: None,
         });
@@ -4691,6 +5207,7 @@ mod tests {
             status: "🟢 Connected".into(),
             terminal: Terminal::new(80, 24, 100),
             handle: None,
+            file_manager: None,
             host_id: None,
             host_config: None,
         });
@@ -4724,6 +5241,7 @@ mod tests {
             status: "🟢 Connected".into(),
             terminal: Terminal::new(80, 24, 100),
             handle: None,
+            file_manager: None,
             host_id: None,
             host_config: None,
         });
@@ -4735,6 +5253,7 @@ mod tests {
             status: "🔴 Ошибка: Connection refused".into(),
             terminal: Terminal::new(80, 24, 100),
             handle: None,
+            file_manager: None,
             host_id: None,
             host_config: None,
         });
@@ -4858,6 +5377,7 @@ mod tests {
             status: "🟢 Connected".into(),
             terminal: term,
             handle: None,
+            file_manager: None,
             host_id: None,
             host_config: None,
         });
@@ -4882,6 +5402,7 @@ mod tests {
                 hostname: "bastion1.corp".into(),
                 port: 22,
                 username: "admin".into(),
+                protocol: crate::config::HostProtocol::Ssh,
                 group: None,
                 tags: vec![],
                 badge_color: None,
@@ -4889,6 +5410,7 @@ mod tests {
                 default_command: None,
                 env: HashMap::new(),
                 jump_host: None,
+                bookmarks: vec![],
             },
             HostConfig {
                 secret_ref: None,
@@ -4897,6 +5419,7 @@ mod tests {
                 hostname: "bastion2.corp".into(),
                 port: 2222,
                 username: "ops".into(),
+                protocol: crate::config::HostProtocol::Ssh,
                 group: None,
                 tags: vec![],
                 badge_color: None,
@@ -4904,6 +5427,7 @@ mod tests {
                 default_command: None,
                 env: HashMap::new(),
                 jump_host: None,
+                bookmarks: vec![],
             },
         ];
 

@@ -37,11 +37,38 @@ impl AppState {
         }
     }
 
+    pub fn set_add_host_protocol(&mut self, proto: crate::config::HostProtocol) {
+        let old = self.add_host_modal.protocol;
+        if old == proto {
+            return;
+        }
+        self.add_host_modal.protocol = proto;
+        // Auto-adjust default port only if the user hasn't entered a custom port
+        let cur_port = self.add_host_modal.port.text.trim();
+        if cur_port.is_empty() || cur_port == "22" || cur_port == "21" {
+            self.add_host_modal
+                .port
+                .set(proto.default_port().to_string());
+        }
+        if proto == crate::config::HostProtocol::Ftp {
+            self.add_host_modal.auth_mode = AuthModeChoice::Password;
+            self.add_host_modal.use_jump_host = false;
+            if self.add_host_modal.username.text.trim() == "root" {
+                self.add_host_modal.username.set("ftpuser");
+            }
+        } else if old == crate::config::HostProtocol::Ftp
+            && self.add_host_modal.username.text.trim() == "ftpuser"
+        {
+            self.add_host_modal.username.set("root");
+        }
+    }
+
     pub fn open_add_host_dialog(&mut self) {
         self.add_host_modal = AddHostModal {
             is_open: true,
             is_editing: false,
             editing_id: None,
+            protocol: crate::config::HostProtocol::Ssh,
             name: TextInput::default(),
             hostname: TextInput::default(),
             port: TextInput::new("22"),
@@ -103,6 +130,7 @@ impl AppState {
                 is_open: true,
                 is_editing: true,
                 editing_id: Some(host.id.clone()),
+                protocol: host.protocol,
                 name: TextInput::new(&host.name),
                 hostname: TextInput::new(&host.hostname),
                 port: TextInput::new(host.port.to_string()),
@@ -137,69 +165,91 @@ impl AppState {
             return false;
         }
 
-        let port: u16 = self.add_host_modal.port.text.trim().parse().unwrap_or(22);
+        let protocol = self.add_host_modal.protocol;
+        let port: u16 = self
+            .add_host_modal
+            .port
+            .text
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| protocol.default_port());
         let username = if self.add_host_modal.username.text.trim().is_empty() {
-            "root".to_string()
+            if protocol == crate::config::HostProtocol::Ftp {
+                "anonymous".to_string()
+            } else {
+                "root".to_string()
+            }
         } else {
             self.add_host_modal.username.text.trim().to_string()
         };
 
-        let auth = match self.add_host_modal.auth_mode {
-            AuthModeChoice::Agent => AuthConfig::Agent,
-            AuthModeChoice::Key => {
-                let kp = self.add_host_modal.key_path.text.trim();
-                let p = if kp.starts_with("~/") {
-                    if let Some(h) = dirs::home_dir() {
-                        h.join(&kp[2..])
-                    } else {
-                        PathBuf::from(kp)
-                    }
-                } else {
-                    PathBuf::from(kp)
-                };
-                AuthConfig::Key {
-                    path: p,
-                    passphrase: None,
-                }
-            }
-            AuthModeChoice::Password => AuthConfig::Password {
-                password: Some(self.add_host_modal.password.text.clone()),
-            },
-        };
-
-        let jump_host = if self.add_host_modal.use_jump_host {
-            if let Some(ref hid) = self.add_host_modal.jump_host_id {
-                Some(JumpHostConfig {
-                    host_id: Some(hid.clone()),
-                    ..Default::default()
-                })
-            } else {
-                let custom = self.add_host_modal.jump_custom_addr.text.trim();
-                if !custom.is_empty() {
-                    let (user_part, rest) = if let Some((u, r)) = custom.split_once('@') {
-                        (u.to_string(), r)
-                    } else {
-                        ("root".to_string(), custom)
-                    };
-                    let (host_part, port_part) = if let Some((h, p)) = rest.split_once(':') {
-                        (h.to_string(), p.parse::<u16>().unwrap_or(22))
-                    } else {
-                        (rest.to_string(), 22)
-                    };
-                    Some(JumpHostConfig {
-                        host_id: None,
-                        hostname: host_part,
-                        port: port_part,
-                        username: user_part,
-                        auth: AuthConfig::Agent,
-                    })
-                } else {
+        let auth = if protocol == crate::config::HostProtocol::Ftp {
+            AuthConfig::Password {
+                password: if self.add_host_modal.password.text.is_empty() {
                     None
-                }
+                } else {
+                    Some(self.add_host_modal.password.text.clone())
+                },
             }
         } else {
-            None
+            match self.add_host_modal.auth_mode {
+                AuthModeChoice::Agent => AuthConfig::Agent,
+                AuthModeChoice::Key => {
+                    let kp = self.add_host_modal.key_path.text.trim();
+                    let p = if kp.starts_with("~/") {
+                        if let Some(h) = dirs::home_dir() {
+                            h.join(&kp[2..])
+                        } else {
+                            PathBuf::from(kp)
+                        }
+                    } else {
+                        PathBuf::from(kp)
+                    };
+                    AuthConfig::Key {
+                        path: p,
+                        passphrase: None,
+                    }
+                }
+                AuthModeChoice::Password => AuthConfig::Password {
+                    password: Some(self.add_host_modal.password.text.clone()),
+                },
+            }
         };
+
+        let jump_host =
+            if protocol != crate::config::HostProtocol::Ftp && self.add_host_modal.use_jump_host {
+                if let Some(ref hid) = self.add_host_modal.jump_host_id {
+                    Some(JumpHostConfig {
+                        host_id: Some(hid.clone()),
+                        ..Default::default()
+                    })
+                } else {
+                    let custom = self.add_host_modal.jump_custom_addr.text.trim();
+                    if !custom.is_empty() {
+                        let (user_part, rest) = if let Some((u, r)) = custom.split_once('@') {
+                            (u.to_string(), r)
+                        } else {
+                            ("root".to_string(), custom)
+                        };
+                        let (host_part, port_part) = if let Some((h, p)) = rest.split_once(':') {
+                            (h.to_string(), p.parse::<u16>().unwrap_or(22))
+                        } else {
+                            (rest.to_string(), 22)
+                        };
+                        Some(JumpHostConfig {
+                            host_id: None,
+                            hostname: host_part,
+                            port: port_part,
+                            username: user_part,
+                            auth: AuthConfig::Agent,
+                        })
+                    } else {
+                        None
+                    }
+                }
+            } else {
+                None
+            };
 
         let id = self
             .add_host_modal
@@ -214,6 +264,7 @@ impl AppState {
             hostname,
             port,
             username,
+            protocol,
             group: Some(self.add_host_modal.group.text.trim().to_string()),
             tags: vec![],
             badge_color: Some(self.add_host_modal.badge_color.clone()),
@@ -221,6 +272,7 @@ impl AppState {
             default_command: None,
             env: HashMap::new(),
             jump_host,
+            bookmarks: vec![],
         };
 
         let mut proposed = self.hosts_doc.clone();
@@ -235,6 +287,7 @@ impl AppState {
                     .default_command
                     .clone_from(&proposed.hosts[idx].default_command);
                 edited.tags.clone_from(&proposed.hosts[idx].tags);
+                edited.bookmarks.clone_from(&proposed.hosts[idx].bookmarks);
                 if let (
                     AuthConfig::Key {
                         path: old_path,

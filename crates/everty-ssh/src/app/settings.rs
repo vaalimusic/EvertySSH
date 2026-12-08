@@ -269,6 +269,78 @@ impl AppState {
         Ok(added)
     }
 
+    pub fn import_from_ssh_config(&mut self) {
+        let lang = self.hosts_doc.settings.language;
+        let path = dirs::home_dir()
+            .map(|h| h.join(".ssh").join("config"))
+            .unwrap_or_else(|| PathBuf::from(".ssh/config"));
+        let result = (|| {
+            let content = std::fs::read_to_string(&path).map_err(|e| {
+                format!(
+                    "{} ({}): {e}",
+                    tr(
+                        lang,
+                        "Не удалось прочитать ~/.ssh/config",
+                        "Cannot read ~/.ssh/config"
+                    ),
+                    path.display()
+                )
+            })?;
+            let parsed = crate::config::parse_ssh_config(&content);
+            if parsed.is_empty() {
+                return Err(tr(
+                    lang,
+                    "В ~/.ssh/config не найдено подходящих хостов",
+                    "No importable hosts found in ~/.ssh/config",
+                )
+                .to_string());
+            }
+            let mut proposed = self.hosts_doc.clone();
+            let mut added = 0usize;
+            for host in parsed {
+                let duplicate = proposed.hosts.iter().any(|h| {
+                    h.name.eq_ignore_ascii_case(&host.name)
+                        || (h.hostname == host.hostname
+                            && h.port == host.port
+                            && h.username == host.username)
+                });
+                if !duplicate {
+                    proposed.hosts.push(host);
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                self.commit_document(proposed)?;
+            }
+            Ok::<usize, String>(added)
+        })();
+        if let Some(modal) = &mut self.settings_modal {
+            modal.backup_msg = Some(match result {
+                Ok(0) => (
+                    tr(
+                        lang,
+                        "Все хосты из ~/.ssh/config уже добавлены",
+                        "All hosts from ~/.ssh/config already exist",
+                    )
+                    .to_string(),
+                    false,
+                ),
+                Ok(count) => (
+                    format!(
+                        "{}: {count}",
+                        tr(
+                            lang,
+                            "Импортировано из ~/.ssh/config",
+                            "Imported from ~/.ssh/config"
+                        )
+                    ),
+                    false,
+                ),
+                Err(e) => (e, true),
+            });
+        }
+    }
+
     pub fn save_general_settings(&mut self) {
         let Some(modal) = &self.settings_modal else {
             return;

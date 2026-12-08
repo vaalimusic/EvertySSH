@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.9-2dd4bf?style=for-the-badge" alt="Release v0.2.9" />
+  <img src="https://img.shields.io/badge/Release-v0.3.0-2dd4bf?style=for-the-badge" alt="Release v0.3.0" />
   <img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/UI_Engine-EvertyUI-2dd4bf?style=for-the-badge" alt="EvertyUI" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0284c7?style=for-the-badge" alt="Platforms" />
@@ -37,6 +37,7 @@ The interface is designed in the signature **Everty** *Cyber Midnight* theme (`#
 ## 🌟 Why EvertySSH?
 
 * **⚡ Blazing Fast:** < 20ms startup time, tiny memory footprint (< 35 MB RAM), and 0% CPU consumption when idle.
+* **📁 High-Speed Built-in SFTP & FTP File Manager:** Pipelined async SFTP v3 (16x32 KiB sliding window), native async FTP (`EPSV`/`PASV`, `MLSD`/`LIST`), zero-reauth SFTP multiplexing over active SSH sessions, Drag & Drop uploads, live edit with auto-upload on save, clickable breadcrumbs, multi-select, folder bookmarks, and live transfer queue with speed & ETA.
 * **🛡️ Security by Default:** Automatic host key verification against `~/.ssh/known_hosts` to protect against local network ARP-spoofing and Man-in-the-Middle (MITM) attacks. Master-password locking supported.
 * **🏰 SSH Jump Host (ProxyJump / Bastion):** Seamless tunneling through intermediate bastion hosts to reach isolated corporate/cloud subnets in 1 click from GUI.
 * **🪟 True Split Screen:** Side-by-side terminal session split (`Ctrl+Alt+S`) with independent PTY streaming and a clean, non-intrusive 2px divider.
@@ -71,11 +72,18 @@ Learn more in the [EvertyUI Architecture Guide](docs/ARCHITECTURE.md).
 * **Host Key Management:** Seamlessly accept new keys or remove obsolete host entries directly from the user interface.
 
 ### 🖥️ Server Manager (Hosts Inventory)
-* **Quick Organization:** Group servers into environments (`Production`, `Staging`, `Development`, `Personal`).
-* **Multi-Authentication:** System `SSH-Agent` (including Windows OpenSSH Authentication Agent), password, or Ed25519 / RSA private keys.
+* **SSH, SFTP & FTP Profiles:** Choose protocol per host (`SSH`, `SFTP`, `FTP`) with automatic port defaults (`22` / `21`), protocol badges, and 1-click import from `~/.ssh/config`.
+* **Quick Organization:** Group servers into environments (`Production`, `Staging`, `Development`, `Personal`) with smooth sidebar scrolling.
+* **Multi-Authentication:** System `SSH-Agent` (including Windows OpenSSH Authentication Agent), password, or Ed25519 / RSA private keys (plus anonymous/password login for FTP).
 * **Smart Clamping:** Long server titles and connection addresses are gracefully clamped with ellipsis, keeping tab bars and cards clean at any screen scale.
 * **Accidental Deletion Protection:** Confirmation modals prevent accidental host loss.
 * **Plaintext TOML Storage:** Configuration is transparently stored in human-readable `~/.evertyssh/hosts.toml`.
+
+### 📁 Built-in SFTP & FTP File Manager
+* **1-Click SFTP from Active SSH Terminal:** Press `Ctrl+Shift+F` (`⌘⇧F`) or click `SFTP` in the terminal toolbar to open SFTP instantaneously over the existing authenticated SSH session (including through Jump Hosts), and use Split Screen (`Ctrl+Alt+S`) for terminal + files side-by-side.
+* **Pipelined High-Speed Transfers:** SFTP uses 16 concurrent 32 KiB in-flight packets (512 KiB window) and FTP streams with 64 KiB async buffers on dedicated background channels so browsing never stalls.
+* **Live Edit & Auto-Upload:** Right-click any file → *Edit in editor* (or press `Ctrl+E` / `⌘E`) to open it in your local editor; every save automatically uploads the file back to the server.
+* **Modern Navigation & Productivity:** Clickable breadcrumbs, instant file filter (`Ctrl+F`), multi-selection (`Ctrl/⌘+Click`, `Shift+Click`, `Ctrl/⌘+A`), pinned folder bookmarks (`★`), *Open Terminal Here* (`>_`), Drag & Drop upload from OS, inline row actions, recursive folder upload/download/delete, `chmod`, and a live transfer queue with real-time speed & ETA.
 
 ### 🔑 Built-in SSH Key Studio
 * Generate **Ed25519** and **RSA-4096** key pairs with custom passphrases and comments.
@@ -114,7 +122,9 @@ Learn more in the [EvertyUI Architecture Guide](docs/ARCHITECTURE.md).
 | `Ctrl + R` | `Ctrl + К` | Command Palette / History Search |
 | `Ctrl + T` | `Ctrl + Е` | Quick connect / New session |
 | `Ctrl + W` | `Ctrl + Ц` | Close active tab or split view |
-| `Ctrl + F` | `Ctrl + А` | Search in terminal buffer |
+| `Ctrl + F` | `Ctrl + А` | Search in terminal buffer / Filter files |
+| `Ctrl + Shift + F` | `Ctrl + Shift + А` | Open SFTP File Manager for active SSH session |
+| `Ctrl + E` | `Ctrl + У` | Edit selected remote file locally (auto-upload on save) |
 | `Ctrl + Alt + S` | `Ctrl + Alt + Ы` | Toggle Split Screen view |
 | `Ctrl + V` | `Ctrl + М` | Paste from clipboard |
 | `Ctrl + C` | `Ctrl + С` | Copy selection / Send SIGINT |

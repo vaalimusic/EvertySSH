@@ -9,12 +9,23 @@ impl AppState {
         self.pending_host_keys.clear();
         for tab in &mut self.tabs {
             tab.handle = None;
+            if let Some(fm) = &mut tab.file_manager {
+                fm.handle = None;
+            }
             let _ = self.db.record_session_end(&tab.id, "closed", None);
         }
     }
 
     pub fn connect_to_host(&mut self, mut host: HostConfig) {
         if self.is_app_locked {
+            return;
+        }
+        if matches!(
+            host.protocol,
+            crate::config::HostProtocol::Sftp | crate::config::HostProtocol::Ftp
+        ) {
+            let proto = host.protocol;
+            self.open_file_manager_for_host(host, proto, None);
             return;
         }
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -55,6 +66,7 @@ impl AppState {
             username: host.username.clone(),
             terminal,
             handle: None,
+            file_manager: None,
             status: "Connecting...".into(),
             host_id: Some(host.id.clone()),
             host_config: Some(host.clone()),
@@ -118,6 +130,14 @@ impl AppState {
         tab.handle = None;
         tab.id = uuid::Uuid::new_v4().to_string();
         tab.status = "Connecting...".into();
+        if let Some(fm) = &mut tab.file_manager {
+            let proto = fm.protocol;
+            *fm = FileManagerState::new(proto);
+            let id = tab.id.clone();
+            self.advance_host_key_prompt();
+            self.start_file_connection(host, id, proto, None);
+            return;
+        }
         tab.terminal = Terminal::new(
             self.terminal_cols,
             self.terminal_rows,
