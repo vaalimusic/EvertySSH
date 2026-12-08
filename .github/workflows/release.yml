@@ -143,10 +143,35 @@ jobs:
             release-files/*.rpm
           retention-days: 14
 
+  build-macos:
+    name: Build macOS App Bundle
+    needs: checks
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Enable Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build EvertySSH macOS Bundle
+        run: ./scripts/build-macos.sh
+
+      - name: Upload Artifact (EvertySSH-macOS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: EvertySSH-macOS
+          path: dist/EvertySSH-macOS-*.zip
+          retention-days: 14
+
   release:
     name: Create GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
 
     steps:

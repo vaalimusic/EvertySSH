@@ -140,9 +140,10 @@ Learn more in the [EvertyUI Architecture Guide](docs/ARCHITECTURE.md).
 ## 🚀 Installation & Building
 
 ### 📦 Prebuilt Binaries
-Download the latest executable for Windows directly from the [GitHub Releases](https://github.com/vaalimusic/EvertySSH/releases) page:
-* `everty-ssh.exe` (standalone executable)
-* `EvertySSH-windows-x64.zip` (portable archive)
+Download the latest prebuilt packages for Windows, macOS, and Linux directly from the [GitHub Releases](https://github.com/vaalimusic/EvertySSH/releases) page:
+* **Windows:** `everty-ssh.exe` / `EvertySSH-windows-x64.zip`
+* **macOS (Apple Silicon):** `EvertySSH-macOS-arm64.zip` (`EvertySSH.app`)
+* **Linux:** `EvertySSH-linux-x64.tar.gz`, `.deb`, `.rpm`
 
 ### 🛠️ Building from Source
 
