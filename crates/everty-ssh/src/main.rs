@@ -541,8 +541,8 @@ impl EvertySshApp {
             HoverTarget::SettingsAboutLinkGithub => {
                 open_browser_url("https://github.com/vaalimusic/EvertySSH");
             }
-            HoverTarget::SettingsAboutLinkBoosty => {
-                open_browser_url("https://boosty.to/vaali/donate");
+            HoverTarget::SettingsAboutLinkDonate => {
+                open_browser_url("https://pay.cloudtips.ru/p/8f8f4a60");
             }
             HoverTarget::SettingsCheckUpdate => {
                 self.state.trigger_update_check();

@@ -5077,20 +5077,20 @@ impl UiRenderer {
                             text_main,
                         );
 
-                        // Boosty Support button on right of author card
-                        let is_boosty_h = app.hover == HoverTarget::SettingsAboutLinkBoosty;
+                        // Support button on right of author card
+                        let is_donate_h = app.hover == HoverTarget::SettingsAboutLinkDonate;
                         let bd_rect = LogicalRect::from_xywh(
                             modal_x + modal_w - 180.0,
                             author_y + 14.0,
                             156.0,
                             28.0,
                         );
-                        let bd_bg = if is_boosty_h {
+                        let bd_bg = if is_donate_h {
                             Color::rgba(249, 115, 22, 60)
                         } else {
                             Color::rgba(249, 115, 22, 25)
                         };
-                        let bd_border = if is_boosty_h {
+                        let bd_border = if is_donate_h {
                             Color::rgba(249, 115, 22, 255)
                         } else {
                             Color::rgba(249, 115, 22, 140)
@@ -5098,7 +5098,7 @@ impl UiRenderer {
                         builder.fill_rect(bd_rect, bd_bg, 6.0);
                         builder.stroke_rect(bd_rect, bd_border, 1.2, 6.0);
 
-                        let bd_txt = tr(lang, "🧡 Поддержать", "🧡 Support (Boosty)");
+                        let bd_txt = tr(lang, "🧡 Поддержать", "🧡 Support Project");
                         let bd_l = self.shape_cached(bd_txt, StyleId::Small, None);
                         builder.text(
                             LogicalPoint::new(modal_x + modal_w - 168.0, author_y + 20.0),
@@ -5152,12 +5152,12 @@ impl UiRenderer {
                                 "vaalimusic/EvertySSH",
                             ),
                             (
-                                HoverTarget::SettingsAboutLinkBoosty,
+                                HoverTarget::SettingsAboutLinkDonate,
                                 LogicalRect::from_xywh(c2_x, r2_y, c_w, c_h),
                                 ICON_EDIT_ID,
                                 Color::rgba(249, 115, 22, 255),
-                                tr(lang, "🧡 Boosty Donate", "🧡 Boosty Donate"),
-                                "boosty.to/vaali/donate",
+                                tr(lang, "🧡 Поддержать проект", "🧡 Support Project"),
+                                "pay.cloudtips.ru/p/8f8f4a60",
                             ),
                         ];
 

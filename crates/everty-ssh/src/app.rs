@@ -1068,7 +1068,7 @@ pub enum HoverTarget {
     SettingsAboutLinkEmail,
     SettingsAboutLinkTelegram,
     SettingsAboutLinkGithub,
-    SettingsAboutLinkBoosty,
+    SettingsAboutLinkDonate,
     SettingsCheckUpdate,
     SettingsDownloadUpdate,
     SettingsSavePassword,
@@ -1685,7 +1685,7 @@ impl AppState {
                                     && y >= author_y + 12.0
                                     && y <= author_y + 44.0
                                 {
-                                    new_hover = HoverTarget::SettingsAboutLinkBoosty;
+                                    new_hover = HoverTarget::SettingsAboutLinkDonate;
                                     cursor = CursorIcon::Pointer;
                                 } else if y >= r1_y && y <= r1_y + c_h {
                                     if x >= c1_x && x <= c1_x + c_w {
@@ -1700,7 +1700,7 @@ impl AppState {
                                         new_hover = HoverTarget::SettingsAboutLinkGithub;
                                         cursor = CursorIcon::Pointer;
                                     } else if x >= c2_x && x <= c2_x + c_w {
-                                        new_hover = HoverTarget::SettingsAboutLinkBoosty;
+                                        new_hover = HoverTarget::SettingsAboutLinkDonate;
                                         cursor = CursorIcon::Pointer;
                                     }
                                 } else {
@@ -4079,10 +4079,10 @@ impl AppState {
                 "Репозиторий EvertySSH на GitHub",
                 "EvertySSH GitHub repository",
             )),
-            HoverTarget::SettingsAboutLinkBoosty => std::borrow::Cow::Borrowed(tr(
+            HoverTarget::SettingsAboutLinkDonate => std::borrow::Cow::Borrowed(tr(
                 lang,
-                "Поддержать развитие EvertySSH на Boosty 🧡",
-                "Support EvertySSH development on Boosty 🧡",
+                "Поддержать развитие EvertySSH (CloudTips) 🧡",
+                "Support EvertySSH development (CloudTips) 🧡",
             )),
             HoverTarget::SettingsCheckUpdate => std::borrow::Cow::Borrowed(tr(
                 lang,
@@ -4819,13 +4819,13 @@ mod tests {
         let (_, _) = app.update_hover(modal_x + 50.0, modal_y + 320.0, w, h);
         assert_eq!(app.hover, HoverTarget::SettingsAboutLinkGithub);
 
-        // Hover Boosty link card
+        // Hover Donate link card
         let (_, _) = app.update_hover(modal_x + 350.0, modal_y + 320.0, w, h);
-        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkBoosty);
+        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkDonate);
 
-        // Hover Boosty button on author card
+        // Hover Donate button on author card
         let (_, _) = app.update_hover(modal_x + modal_w - 100.0, modal_y + 175.0, w, h);
-        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkBoosty);
+        assert_eq!(app.hover, HoverTarget::SettingsAboutLinkDonate);
 
         // Switch to Backup tab
         if let Some(m) = &mut app.settings_modal {

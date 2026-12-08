@@ -14,11 +14,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.8-2dd4bf?style=for-the-badge" alt="Release v0.2.8" />
+  <img src="https://img.shields.io/badge/Release-v0.2.9-2dd4bf?style=for-the-badge" alt="Release v0.2.9" />
   <img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/UI_Engine-EvertyUI-2dd4bf?style=for-the-badge" alt="EvertyUI" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0284c7?style=for-the-badge" alt="Platforms" />
-  <a href="https://boosty.to/vaali/donate"><img src="https://img.shields.io/badge/Support-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Support on Boosty" /></a>
+  <a href="https://pay.cloudtips.ru/p/8f8f4a60"><img src="https://img.shields.io/badge/Support-CloudTips-F15F2C?style=for-the-badge&logo=heart&logoColor=white" alt="Support the Project" /></a>
   <img src="https://img.shields.io/badge/License-MIT-emerald?style=for-the-badge" alt="License" />
 </p>
 
@@ -177,11 +177,11 @@ Explore detailed documentation in the [`docs/`](docs/) directory:
 
 ## 🧡 Support the Project
 
-If you love using **EvertySSH** and want to support its active development, new features, and the Everty ecosystem, consider supporting on **Boosty**:
+If you love using **EvertySSH** and want to support its active development, new features, and the Everty ecosystem, consider supporting the author via **CloudTips**:
 
 <p align="center">
-  <a href="https://boosty.to/vaali/donate">
-    <img src="https://img.shields.io/badge/Support%20Author%20on-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Support on Boosty" height="40" />
+  <a href="https://pay.cloudtips.ru/p/8f8f4a60">
+    <img src="https://img.shields.io/badge/Support%20the%20Project-CloudTips-F15F2C?style=for-the-badge" alt="Support on CloudTips" height="40" />
   </a>
 </p>
 

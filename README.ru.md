@@ -14,11 +14,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v0.2.8-2dd4bf?style=for-the-badge" alt="Release v0.2.8" />
+  <img src="https://img.shields.io/badge/Release-v0.2.9-2dd4bf?style=for-the-badge" alt="Release v0.2.9" />
   <img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/UI_Engine-EvertyUI-2dd4bf?style=for-the-badge" alt="EvertyUI" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0284c7?style=for-the-badge" alt="Platforms" />
-  <a href="https://boosty.to/vaali/donate"><img src="https://img.shields.io/badge/Поддержать-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Поддержать на Boosty" /></a>
+  <a href="https://pay.cloudtips.ru/p/8f8f4a60"><img src="https://img.shields.io/badge/Поддержать-CloudTips-F15F2C?style=for-the-badge" alt="Поддержать проект" /></a>
   <img src="https://img.shields.io/badge/License-MIT-emerald?style=for-the-badge" alt="License" />
 </p>
 
@@ -176,8 +176,8 @@ cargo run -p everty-ssh
 Если вам нравится **EvertySSH** и вы хотите поддержать дальнейшее развитие клиента, внедрение новых возможностей и независимого движка EvertyUI:
 
 <p align="center">
-  <a href="https://boosty.to/vaali/donate">
-    <img src="https://img.shields.io/badge/Поддержать%20на-Boosty-F15F2C?style=for-the-badge&logo=boosty&logoColor=white" alt="Поддержать на Boosty" height="40" />
+  <a href="https://pay.cloudtips.ru/p/8f8f4a60">
+    <img src="https://img.shields.io/badge/Поддержать%20проект-CloudTips-F15F2C?style=for-the-badge" alt="Поддержать проект на CloudTips" height="40" />
   </a>
 </p>
 
