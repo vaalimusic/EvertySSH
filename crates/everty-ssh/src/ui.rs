@@ -665,19 +665,16 @@ impl UiRenderer {
         let rows_to_render = tab.terminal.rows().min(max_visible_rows);
         let total_sb = tab.terminal.scrollback_len();
         let scroll_offset = tab.terminal.scroll_offset();
+        let tab_selection = app.selection_for_tab(&tab.id);
 
         for visual_y in 0..rows_to_render {
             if let Some(row_cells) = tab.terminal.get_row(visual_y) {
-                let row_has_selection = if is_active_panel {
-                    app.selection.as_ref().map_or(false, |sel| {
-                        let (p1, p2) = sel.normalized();
-                        visual_y >= p1.row && visual_y <= p2.row
-                    })
-                } else {
-                    false
-                };
+                let current_abs_row = tab.terminal.visual_to_abs_row(visual_y);
 
-                let current_abs_row = total_sb.saturating_sub(scroll_offset) + visual_y;
+                let row_has_selection = tab_selection.is_some_and(|sel| {
+                    let (p1, p2) = sel.normalized();
+                    current_abs_row >= p1.row && current_abs_row <= p2.row
+                });
 
                 let last_occupied_x = row_cells
                     .iter()
@@ -699,10 +696,7 @@ impl UiRenderer {
 
                 for (x, cell) in row_cells[..end_x].iter().enumerate() {
                     let is_selected = row_has_selection
-                        && app
-                            .selection
-                            .as_ref()
-                            .map_or(false, |sel| sel.contains(x, visual_y));
+                        && tab_selection.is_some_and(|sel| sel.contains(x, current_abs_row));
 
                     // Search match detection
                     let mut is_search_match = false;
@@ -1709,36 +1703,38 @@ impl UiRenderer {
                 let is_add_host_btn_hover = app.hover == HoverTarget::SidebarAddHostBtn;
                 let add_btn_rect =
                     LogicalRect::from_xywh(sidebar_w - 82.0, content_y_start, 72.0, 32.0);
-                let btn_text_str = tr(lang, "Новый", "+ New");
+                let btn_text_str = tr(lang, "Новый", "New");
+                let btn_text = self.shape_cached(btn_text_str, StyleId::Small, None);
+                let btn_text_w = btn_text.metrics.size.width.0;
+                let btn_text_h = btn_text.metrics.size.height.0;
+                let plus_size = 13.0;
+                let plus_gap = 4.0;
+                let group_w = plus_size + plus_gap + btn_text_w;
+                let group_x = add_btn_rect.origin.x.0
+                    + ((add_btn_rect.size.width.0 - group_w) / 2.0).max(5.0);
+                let plus_y =
+                    add_btn_rect.origin.y.0 + (add_btn_rect.size.height.0 - plus_size) / 2.0;
+                let btn_text_y =
+                    add_btn_rect.origin.y.0 + (add_btn_rect.size.height.0 - btn_text_h) / 2.0 + 0.5;
 
-                if is_add_host_btn_hover {
+                let btn_fg = if is_add_host_btn_hover {
                     builder.fill_rect(add_btn_rect, accent_mint, 5.0);
-                    builder.icon(
-                        ICON_PLUS_ID,
-                        LogicalRect::from_xywh(sidebar_w - 76.0, content_y_start + 9.0, 14.0, 14.0),
-                        Color::rgba(9, 14, 26, 255),
-                    );
-                    let btn_text = self.shape_cached(btn_text_str, StyleId::Small, None);
-                    builder.text(
-                        LogicalPoint::new(sidebar_w - 58.0, content_y_start + 7.0),
-                        btn_text,
-                        Color::rgba(9, 14, 26, 255),
-                    );
+                    Color::rgba(9, 14, 26, 255)
                 } else {
                     builder.fill_rect(add_btn_rect, Color::rgba(22, 38, 70, 200), 5.0);
                     builder.stroke_rect(add_btn_rect, accent_mint, 1.0, 5.0);
-                    builder.icon(
-                        ICON_PLUS_ID,
-                        LogicalRect::from_xywh(sidebar_w - 76.0, content_y_start + 9.0, 14.0, 14.0),
-                        accent_mint,
-                    );
-                    let btn_text = self.shape_cached(btn_text_str, StyleId::Small, None);
-                    builder.text(
-                        LogicalPoint::new(sidebar_w - 58.0, content_y_start + 7.0),
-                        btn_text,
-                        accent_mint,
-                    );
-                }
+                    accent_mint
+                };
+                builder.icon(
+                    ICON_PLUS_ID,
+                    LogicalRect::from_xywh(group_x, plus_y, plus_size, plus_size),
+                    btn_fg,
+                );
+                builder.text(
+                    LogicalPoint::new(group_x + plus_size + plus_gap, btn_text_y),
+                    btn_text,
+                    btn_fg,
+                );
 
                 let filtered = app.filtered_hosts();
                 if filtered.is_empty() {
@@ -1827,7 +1823,7 @@ impl UiRenderer {
                             2.0,
                         );
 
-                        let max_title_w = (sidebar_w - 130.0).max(30.0);
+                        let max_title_w = (sidebar_w - 138.0).max(30.0);
                         let name_layout = self.shape_clamped_cached(
                             &host.name,
                             StyleId::SansBold,
@@ -1849,9 +1845,9 @@ impl UiRenderer {
                         let _ = builder.pop_clip();
 
                         if let Some(grp) = &host.group {
-                            if !grp.is_empty() && name_w + 22.0 + 40.0 < sidebar_w - 128.0 {
+                            if !grp.is_empty() && name_w + 22.0 + 40.0 < sidebar_w - 136.0 {
                                 let max_grp_w =
-                                    (sidebar_w - 128.0 - (name_w + 22.0 + 6.0)).max(20.0);
+                                    (sidebar_w - 136.0 - (name_w + 22.0 + 6.0)).max(20.0);
                                 let grp_str = format!("[{}]", grp);
                                 let grp_layout = self.shape_clamped_cached(
                                     &grp_str,
@@ -1867,7 +1863,7 @@ impl UiRenderer {
                             }
                         }
 
-                        let max_sub_w = (sidebar_w - 130.0).max(30.0);
+                        let max_sub_w = (sidebar_w - 138.0).max(30.0);
                         let proto_tag = match host.protocol {
                             crate::config::HostProtocol::Ssh => "",
                             crate::config::HostProtocol::Sftp => "[SFTP] ",
@@ -1901,13 +1897,13 @@ impl UiRenderer {
 
                         // 1. Quick Connect Button (Play Vector Icon)
                         let conn_rect =
-                            LogicalRect::from_xywh(sidebar_w - 118.0, item_y + 16.0, 24.0, 24.0);
+                            LogicalRect::from_xywh(sidebar_w - 126.0, item_y + 16.0, 24.0, 24.0);
                         if is_conn_hover {
                             builder.fill_rect(conn_rect, accent_mint, 5.0);
                             builder.icon(
                                 ICON_CONNECT_ID,
                                 LogicalRect::from_xywh(
-                                    sidebar_w - 113.0,
+                                    sidebar_w - 121.0,
                                     item_y + 21.0,
                                     14.0,
                                     14.0,
@@ -1920,7 +1916,7 @@ impl UiRenderer {
                             builder.icon(
                                 ICON_CONNECT_ID,
                                 LogicalRect::from_xywh(
-                                    sidebar_w - 113.0,
+                                    sidebar_w - 121.0,
                                     item_y + 21.0,
                                     14.0,
                                     14.0,
@@ -1933,7 +1929,7 @@ impl UiRenderer {
                             builder.icon(
                                 ICON_CONNECT_ID,
                                 LogicalRect::from_xywh(
-                                    sidebar_w - 113.0,
+                                    sidebar_w - 121.0,
                                     item_y + 21.0,
                                     14.0,
                                     14.0,
@@ -1944,12 +1940,12 @@ impl UiRenderer {
 
                         // 2. Key Deploy Button (SSH Key Vector Icon)
                         let key_rect =
-                            LogicalRect::from_xywh(sidebar_w - 90.0, item_y + 16.0, 24.0, 24.0);
+                            LogicalRect::from_xywh(sidebar_w - 98.0, item_y + 16.0, 24.0, 24.0);
                         if is_deploy_hover {
                             builder.fill_rect(key_rect, Color::rgba(245, 158, 11, 255), 5.0);
                             builder.icon(
                                 ICON_KEY_ID,
-                                LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(8, 13, 25, 255),
                             );
                         } else if is_card_hover {
@@ -1957,7 +1953,7 @@ impl UiRenderer {
                             builder.stroke_rect(key_rect, Color::rgba(251, 191, 36, 160), 1.0, 5.0);
                             builder.icon(
                                 ICON_KEY_ID,
-                                LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(251, 191, 36, 240),
                             );
                         } else {
@@ -1965,19 +1961,19 @@ impl UiRenderer {
                             builder.stroke_rect(key_rect, Color::rgba(251, 191, 36, 60), 1.0, 5.0);
                             builder.icon(
                                 ICON_KEY_ID,
-                                LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(180, 150, 100, 180),
                             );
                         }
 
                         // 3. Edit Button (Pencil Vector Icon)
                         let edit_rect =
-                            LogicalRect::from_xywh(sidebar_w - 62.0, item_y + 16.0, 24.0, 24.0);
+                            LogicalRect::from_xywh(sidebar_w - 70.0, item_y + 16.0, 24.0, 24.0);
                         if is_edit_hover {
                             builder.fill_rect(edit_rect, Color::rgba(59, 130, 246, 255), 5.0);
                             builder.icon(
                                 ICON_EDIT_ID,
-                                LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(8, 13, 25, 255),
                             );
                         } else if is_card_hover {
@@ -1990,7 +1986,7 @@ impl UiRenderer {
                             );
                             builder.icon(
                                 ICON_EDIT_ID,
-                                LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(147, 197, 253, 240),
                             );
                         } else {
@@ -1998,19 +1994,19 @@ impl UiRenderer {
                             builder.stroke_rect(edit_rect, Color::rgba(96, 165, 250, 60), 1.0, 5.0);
                             builder.icon(
                                 ICON_EDIT_ID,
-                                LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(148, 163, 184, 180),
                             );
                         }
 
                         // 4. Delete Button (Cross Vector Icon)
                         let del_rect =
-                            LogicalRect::from_xywh(sidebar_w - 34.0, item_y + 16.0, 24.0, 24.0);
+                            LogicalRect::from_xywh(sidebar_w - 42.0, item_y + 16.0, 24.0, 24.0);
                         if is_del_hover {
                             builder.fill_rect(del_rect, Color::rgba(239, 68, 68, 255), 5.0);
                             builder.icon(
                                 ICON_CLOSE_ID,
-                                LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(255, 255, 255, 255),
                             );
                         } else if is_card_hover {
@@ -2023,7 +2019,7 @@ impl UiRenderer {
                             );
                             builder.icon(
                                 ICON_CLOSE_ID,
-                                LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(248, 113, 113, 230),
                             );
                         } else {
@@ -2031,7 +2027,7 @@ impl UiRenderer {
                             builder.stroke_rect(del_rect, Color::rgba(248, 113, 113, 50), 1.0, 5.0);
                             builder.icon(
                                 ICON_CLOSE_ID,
-                                LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                                LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                                 Color::rgba(160, 120, 130, 160),
                             );
                         }
@@ -2212,17 +2208,28 @@ impl UiRenderer {
                 let is_add_h = app.hover == HoverTarget::SidebarAddSnippetBtn;
                 let add_btn_rect =
                     LogicalRect::from_xywh(sidebar_w - 82.0, content_y_start, 72.0, 32.0);
-                let add_snip_label = tr(lang, "Создать", "+ Create");
+                let add_snip_label = tr(lang, "Создать", "Create");
+                let add_snip_txt = self.shape_cached(add_snip_label, StyleId::Small, None);
+                let snip_txt_w = add_snip_txt.metrics.size.width.0;
+                let snip_txt_h = add_snip_txt.metrics.size.height.0;
+                let plus_size = 13.0;
+                let plus_gap = 4.0;
+                let group_w = plus_size + plus_gap + snip_txt_w;
+                let group_x = add_btn_rect.origin.x.0
+                    + ((add_btn_rect.size.width.0 - group_w) / 2.0).max(4.0);
+                let plus_y =
+                    add_btn_rect.origin.y.0 + (add_btn_rect.size.height.0 - plus_size) / 2.0;
+                let txt_y =
+                    add_btn_rect.origin.y.0 + (add_btn_rect.size.height.0 - snip_txt_h) / 2.0 + 0.5;
                 if is_add_h {
                     builder.fill_rect(add_btn_rect, Color::rgba(45, 212, 191, 230), 5.0);
                     builder.icon(
                         ICON_PLUS_ID,
-                        LogicalRect::from_xywh(sidebar_w - 76.0, content_y_start + 9.0, 14.0, 14.0),
+                        LogicalRect::from_xywh(group_x, plus_y, plus_size, plus_size),
                         Color::rgba(9, 14, 26, 255),
                     );
-                    let add_snip_txt = self.shape_cached(add_snip_label, StyleId::Small, None);
                     builder.text(
-                        LogicalPoint::new(sidebar_w - 58.0, content_y_start + 7.0),
+                        LogicalPoint::new(group_x + plus_size + plus_gap, txt_y),
                         add_snip_txt,
                         bg_app,
                     );
@@ -2231,12 +2238,11 @@ impl UiRenderer {
                     builder.stroke_rect(add_btn_rect, accent_mint, 1.0, 5.0);
                     builder.icon(
                         ICON_PLUS_ID,
-                        LogicalRect::from_xywh(sidebar_w - 76.0, content_y_start + 9.0, 14.0, 14.0),
+                        LogicalRect::from_xywh(group_x, plus_y, plus_size, plus_size),
                         accent_mint,
                     );
-                    let add_snip_txt = self.shape_cached(add_snip_label, StyleId::Small, None);
                     builder.text(
-                        LogicalPoint::new(sidebar_w - 58.0, content_y_start + 7.0),
+                        LogicalPoint::new(group_x + plus_size + plus_gap, txt_y),
                         add_snip_txt,
                         text_main,
                     );
@@ -2283,8 +2289,8 @@ impl UiRenderer {
                         5.0,
                     );
 
-                    // Text area width leaving 130px for 4 buttons (24px each + gaps)
-                    let text_w = (sidebar_w - 130.0).max(40.0);
+                    // Text area width leaving 138px for 4 buttons (24px each + gaps + right padding)
+                    let text_w = (sidebar_w - 138.0).max(40.0);
                     builder.push_clip(LogicalRect::from_xywh(18.0, item_y, text_w, 56.0));
                     let title_layout = self.shape_clamped_cached(
                         &snip.title,
@@ -2312,14 +2318,14 @@ impl UiRenderer {
                     let _ = builder.pop_clip();
 
                     // Aligned action buttons on right: Run, Copy, Edit, Delete
-                    // 1. Run (sidebar_w - 118.0)
+                    // 1. Run (sidebar_w - 126.0)
                     let run_rect =
-                        LogicalRect::from_xywh(sidebar_w - 118.0, item_y + 16.0, 24.0, 24.0);
+                        LogicalRect::from_xywh(sidebar_w - 126.0, item_y + 16.0, 24.0, 24.0);
                     if is_run_hover {
                         builder.fill_rect(run_rect, accent_mint, 5.0);
                         builder.icon(
                             ICON_CONNECT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 113.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 121.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(8, 13, 25, 255),
                         );
                     } else if is_card_hover {
@@ -2327,7 +2333,7 @@ impl UiRenderer {
                         builder.stroke_rect(run_rect, accent_mint, 1.0, 5.0);
                         builder.icon(
                             ICON_CONNECT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 113.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 121.0, item_y + 21.0, 14.0, 14.0),
                             accent_mint,
                         );
                     } else {
@@ -2335,19 +2341,19 @@ impl UiRenderer {
                         builder.stroke_rect(run_rect, Color::rgba(45, 212, 191, 50), 1.0, 5.0);
                         builder.icon(
                             ICON_CONNECT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 113.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 121.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(148, 163, 184, 200),
                         );
                     }
 
-                    // 2. Copy (sidebar_w - 90.0)
+                    // 2. Copy (sidebar_w - 98.0)
                     let copy_rect =
-                        LogicalRect::from_xywh(sidebar_w - 90.0, item_y + 16.0, 24.0, 24.0);
+                        LogicalRect::from_xywh(sidebar_w - 98.0, item_y + 16.0, 24.0, 24.0);
                     if is_copy_hover {
                         builder.fill_rect(copy_rect, Color::rgba(45, 212, 191, 230), 5.0);
                         builder.icon(
                             ICON_COPY_ID,
-                            LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(8, 13, 25, 255),
                         );
                     } else if is_card_hover {
@@ -2355,7 +2361,7 @@ impl UiRenderer {
                         builder.stroke_rect(copy_rect, Color::rgba(45, 212, 191, 140), 1.0, 5.0);
                         builder.icon(
                             ICON_COPY_ID,
-                            LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(45, 212, 191, 220),
                         );
                     } else {
@@ -2363,19 +2369,19 @@ impl UiRenderer {
                         builder.stroke_rect(copy_rect, Color::rgba(45, 212, 191, 50), 1.0, 5.0);
                         builder.icon(
                             ICON_COPY_ID,
-                            LogicalRect::from_xywh(sidebar_w - 85.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 93.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(148, 163, 184, 180),
                         );
                     }
 
-                    // 3. Edit (sidebar_w - 62.0)
+                    // 3. Edit (sidebar_w - 70.0)
                     let edit_rect =
-                        LogicalRect::from_xywh(sidebar_w - 62.0, item_y + 16.0, 24.0, 24.0);
+                        LogicalRect::from_xywh(sidebar_w - 70.0, item_y + 16.0, 24.0, 24.0);
                     if is_edit_hover {
                         builder.fill_rect(edit_rect, Color::rgba(56, 189, 248, 230), 5.0);
                         builder.icon(
                             ICON_EDIT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(8, 13, 25, 255),
                         );
                     } else if is_card_hover {
@@ -2383,7 +2389,7 @@ impl UiRenderer {
                         builder.stroke_rect(edit_rect, Color::rgba(56, 189, 248, 140), 1.0, 5.0);
                         builder.icon(
                             ICON_EDIT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(56, 189, 248, 220),
                         );
                     } else {
@@ -2391,19 +2397,19 @@ impl UiRenderer {
                         builder.stroke_rect(edit_rect, Color::rgba(56, 189, 248, 50), 1.0, 5.0);
                         builder.icon(
                             ICON_EDIT_ID,
-                            LogicalRect::from_xywh(sidebar_w - 57.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 65.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(148, 163, 184, 180),
                         );
                     }
 
-                    // 4. Delete (sidebar_w - 34.0)
+                    // 4. Delete (sidebar_w - 42.0)
                     let del_rect =
-                        LogicalRect::from_xywh(sidebar_w - 34.0, item_y + 16.0, 24.0, 24.0);
+                        LogicalRect::from_xywh(sidebar_w - 42.0, item_y + 16.0, 24.0, 24.0);
                     if is_del_hover {
                         builder.fill_rect(del_rect, Color::rgba(239, 68, 68, 255), 5.0);
                         builder.icon(
                             ICON_CLOSE_ID,
-                            LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(255, 255, 255, 255),
                         );
                     } else if is_card_hover {
@@ -2411,7 +2417,7 @@ impl UiRenderer {
                         builder.stroke_rect(del_rect, Color::rgba(248, 113, 113, 160), 1.0, 5.0);
                         builder.icon(
                             ICON_CLOSE_ID,
-                            LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(248, 113, 113, 230),
                         );
                     } else {
@@ -2419,7 +2425,7 @@ impl UiRenderer {
                         builder.stroke_rect(del_rect, Color::rgba(248, 113, 113, 50), 1.0, 5.0);
                         builder.icon(
                             ICON_CLOSE_ID,
-                            LogicalRect::from_xywh(sidebar_w - 29.0, item_y + 21.0, 14.0, 14.0),
+                            LogicalRect::from_xywh(sidebar_w - 37.0, item_y + 21.0, 14.0, 14.0),
                             Color::rgba(160, 120, 130, 160),
                         );
                     }

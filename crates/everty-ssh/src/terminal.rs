@@ -1258,6 +1258,68 @@ impl Terminal {
         self.screen.scroll_offset = offset.min(max);
     }
 
+    pub fn visual_to_abs_row(&self, visual_y: usize) -> usize {
+        if self.is_alt_screen() {
+            visual_y.min(self.screen.rows.saturating_sub(1))
+        } else {
+            self.screen
+                .scrollback
+                .len()
+                .saturating_sub(self.screen.scroll_offset)
+                + visual_y
+        }
+    }
+
+    pub fn get_abs_row(&self, abs_row: usize) -> Option<&[Cell]> {
+        if self.is_alt_screen() {
+            self.screen
+                .screen
+                .get(abs_row)
+                .map(|r| &r[..self.screen.cols.min(r.len())])
+        } else {
+            let total_sb = self.screen.scrollback.len();
+            if abs_row < total_sb {
+                self.screen
+                    .scrollback
+                    .get(abs_row)
+                    .map(|r| &r[..self.screen.cols.min(r.len())])
+            } else {
+                let screen_idx = abs_row - total_sb;
+                self.screen
+                    .screen
+                    .get(screen_idx)
+                    .map(|r| &r[..self.screen.cols.min(r.len())])
+            }
+        }
+    }
+
+    pub fn get_abs_text_range(&self, start: (usize, usize), end: (usize, usize)) -> String {
+        let ((c1, r1), (c2, r2)) = if start.1 < end.1 || (start.1 == end.1 && start.0 <= end.0) {
+            (start, end)
+        } else {
+            (end, start)
+        };
+
+        let mut lines = Vec::new();
+        for r in r1..=r2 {
+            if let Some(row) = self.get_abs_row(r) {
+                let start_col = if r == r1 { c1 } else { 0 };
+                let end_col = if r == r2 {
+                    (c2 + 1).min(row.len())
+                } else {
+                    row.len()
+                };
+                if start_col < end_col && start_col < row.len() {
+                    let text: String = row[start_col..end_col].iter().map(|c| c.ch).collect();
+                    lines.push(text.trim_end().to_string());
+                } else {
+                    lines.push(String::new());
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
     pub fn get_text_range(&self, start: (usize, usize), end: (usize, usize)) -> String {
         let ((c1, r1), (c2, r2)) = if start.1 < end.1 || (start.1 == end.1 && start.0 <= end.0) {
             (start, end)

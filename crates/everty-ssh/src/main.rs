@@ -338,8 +338,10 @@ impl EvertySshApp {
             }
             HoverTarget::TerminalArea => {
                 if let Some(pos) = self.state.pos_from_coords(logical_x, logical_y) {
-                    self.state.selection = Some(TerminalSelection::new(pos, pos));
+                    self.state
+                        .set_active_selection(TerminalSelection::new(pos, pos));
                     self.state.is_mouse_selecting = true;
+                    self.state.last_auto_scroll = Instant::now();
                     self.request_redraw();
                 }
             }
@@ -402,7 +404,7 @@ impl EvertySshApp {
                 self.request_redraw();
             }
             HoverTarget::HeaderTab(i) => {
-                self.state.active_tab = i;
+                self.state.select_tab(i);
                 self.request_redraw();
             }
             HoverTarget::HeaderTabClose(i) => {
@@ -923,6 +925,7 @@ impl EvertySshApp {
                     let old_active = self.state.active_tab;
                     self.state.active_tab = s_tab;
                     self.state.split_tab = Some(old_active);
+                    self.state.cancel_active_drag();
                     self.request_redraw();
                 }
             }
@@ -1208,6 +1211,448 @@ fn matches_shortcut(
     false
 }
 
+fn physical_key_to_ascii(code: KeyCode, shift: bool) -> Option<char> {
+    let ch = match code {
+        KeyCode::KeyA => {
+            if shift {
+                'A'
+            } else {
+                'a'
+            }
+        }
+        KeyCode::KeyB => {
+            if shift {
+                'B'
+            } else {
+                'b'
+            }
+        }
+        KeyCode::KeyC => {
+            if shift {
+                'C'
+            } else {
+                'c'
+            }
+        }
+        KeyCode::KeyD => {
+            if shift {
+                'D'
+            } else {
+                'd'
+            }
+        }
+        KeyCode::KeyE => {
+            if shift {
+                'E'
+            } else {
+                'e'
+            }
+        }
+        KeyCode::KeyF => {
+            if shift {
+                'F'
+            } else {
+                'f'
+            }
+        }
+        KeyCode::KeyG => {
+            if shift {
+                'G'
+            } else {
+                'g'
+            }
+        }
+        KeyCode::KeyH => {
+            if shift {
+                'H'
+            } else {
+                'h'
+            }
+        }
+        KeyCode::KeyI => {
+            if shift {
+                'I'
+            } else {
+                'i'
+            }
+        }
+        KeyCode::KeyJ => {
+            if shift {
+                'J'
+            } else {
+                'j'
+            }
+        }
+        KeyCode::KeyK => {
+            if shift {
+                'K'
+            } else {
+                'k'
+            }
+        }
+        KeyCode::KeyL => {
+            if shift {
+                'L'
+            } else {
+                'l'
+            }
+        }
+        KeyCode::KeyM => {
+            if shift {
+                'M'
+            } else {
+                'm'
+            }
+        }
+        KeyCode::KeyN => {
+            if shift {
+                'N'
+            } else {
+                'n'
+            }
+        }
+        KeyCode::KeyO => {
+            if shift {
+                'O'
+            } else {
+                'o'
+            }
+        }
+        KeyCode::KeyP => {
+            if shift {
+                'P'
+            } else {
+                'p'
+            }
+        }
+        KeyCode::KeyQ => {
+            if shift {
+                'Q'
+            } else {
+                'q'
+            }
+        }
+        KeyCode::KeyR => {
+            if shift {
+                'R'
+            } else {
+                'r'
+            }
+        }
+        KeyCode::KeyS => {
+            if shift {
+                'S'
+            } else {
+                's'
+            }
+        }
+        KeyCode::KeyT => {
+            if shift {
+                'T'
+            } else {
+                't'
+            }
+        }
+        KeyCode::KeyU => {
+            if shift {
+                'U'
+            } else {
+                'u'
+            }
+        }
+        KeyCode::KeyV => {
+            if shift {
+                'V'
+            } else {
+                'v'
+            }
+        }
+        KeyCode::KeyW => {
+            if shift {
+                'W'
+            } else {
+                'w'
+            }
+        }
+        KeyCode::KeyX => {
+            if shift {
+                'X'
+            } else {
+                'x'
+            }
+        }
+        KeyCode::KeyY => {
+            if shift {
+                'Y'
+            } else {
+                'y'
+            }
+        }
+        KeyCode::KeyZ => {
+            if shift {
+                'Z'
+            } else {
+                'z'
+            }
+        }
+        KeyCode::Digit0 => {
+            if shift {
+                ')'
+            } else {
+                '0'
+            }
+        }
+        KeyCode::Digit1 => {
+            if shift {
+                '!'
+            } else {
+                '1'
+            }
+        }
+        KeyCode::Digit2 => {
+            if shift {
+                '@'
+            } else {
+                '2'
+            }
+        }
+        KeyCode::Digit3 => {
+            if shift {
+                '#'
+            } else {
+                '3'
+            }
+        }
+        KeyCode::Digit4 => {
+            if shift {
+                '$'
+            } else {
+                '4'
+            }
+        }
+        KeyCode::Digit5 => {
+            if shift {
+                '%'
+            } else {
+                '5'
+            }
+        }
+        KeyCode::Digit6 => {
+            if shift {
+                '^'
+            } else {
+                '6'
+            }
+        }
+        KeyCode::Digit7 => {
+            if shift {
+                '&'
+            } else {
+                '7'
+            }
+        }
+        KeyCode::Digit8 => {
+            if shift {
+                '*'
+            } else {
+                '8'
+            }
+        }
+        KeyCode::Digit9 => {
+            if shift {
+                '('
+            } else {
+                '9'
+            }
+        }
+        KeyCode::Minus => {
+            if shift {
+                '_'
+            } else {
+                '-'
+            }
+        }
+        KeyCode::Equal => {
+            if shift {
+                '+'
+            } else {
+                '='
+            }
+        }
+        KeyCode::BracketLeft => {
+            if shift {
+                '{'
+            } else {
+                '['
+            }
+        }
+        KeyCode::BracketRight => {
+            if shift {
+                '}'
+            } else {
+                ']'
+            }
+        }
+        KeyCode::Backslash => {
+            if shift {
+                '|'
+            } else {
+                '\\'
+            }
+        }
+        KeyCode::Semicolon => {
+            if shift {
+                ':'
+            } else {
+                ';'
+            }
+        }
+        KeyCode::Quote => {
+            if shift {
+                '"'
+            } else {
+                '\''
+            }
+        }
+        KeyCode::Backquote => {
+            if shift {
+                '~'
+            } else {
+                '`'
+            }
+        }
+        KeyCode::Comma => {
+            if shift {
+                '<'
+            } else {
+                ','
+            }
+        }
+        KeyCode::Period => {
+            if shift {
+                '>'
+            } else {
+                '.'
+            }
+        }
+        KeyCode::Slash => {
+            if shift {
+                '?'
+            } else {
+                '/'
+            }
+        }
+        KeyCode::Space => ' ',
+        _ => return None,
+    };
+    Some(ch)
+}
+
+fn ctrl_byte_for_key(physical_key: &PhysicalKey, logical_key: &Key) -> Option<u8> {
+    if let PhysicalKey::Code(code) = physical_key {
+        let byte = match code {
+            KeyCode::KeyA => 0x01,
+            KeyCode::KeyB => 0x02,
+            KeyCode::KeyC => 0x03,
+            KeyCode::KeyD => 0x04,
+            KeyCode::KeyE => 0x05,
+            KeyCode::KeyF => 0x06,
+            KeyCode::KeyG => 0x07,
+            KeyCode::KeyH => 0x08,
+            KeyCode::KeyI => 0x09,
+            KeyCode::KeyJ => 0x0a,
+            KeyCode::KeyK => 0x0b,
+            KeyCode::KeyL => 0x0c,
+            KeyCode::KeyM => 0x0d,
+            KeyCode::KeyN => 0x0e,
+            KeyCode::KeyO => 0x0f,
+            KeyCode::KeyP => 0x10,
+            KeyCode::KeyQ => 0x11,
+            KeyCode::KeyR => 0x12,
+            KeyCode::KeyS => 0x13,
+            KeyCode::KeyT => 0x14,
+            KeyCode::KeyU => 0x15,
+            KeyCode::KeyV => 0x16,
+            KeyCode::KeyW => 0x17,
+            KeyCode::KeyX => 0x18,
+            KeyCode::KeyY => 0x19,
+            KeyCode::KeyZ => 0x1a,
+            KeyCode::BracketLeft => 0x1b,
+            KeyCode::Backslash => 0x1c,
+            KeyCode::BracketRight => 0x1d,
+            KeyCode::Digit6 => 0x1e,
+            KeyCode::Slash | KeyCode::Minus => 0x1f,
+            KeyCode::Space | KeyCode::Digit2 => 0x00,
+            _ => 0xff,
+        };
+        if byte != 0xff {
+            return Some(byte);
+        }
+    }
+    if let Key::Character(c) = logical_key {
+        if c.len() == 1 {
+            let b = c.as_bytes()[0];
+            return match b {
+                b'a'..=b'z' => Some(b - b'a' + 1),
+                b'A'..=b'Z' => Some(b - b'A' + 1),
+                b'[' => Some(0x1b),
+                b'\\' => Some(0x1c),
+                b']' => Some(0x1d),
+                b'^' => Some(0x1e),
+                b'/' | b'_' => Some(0x1f),
+                b'@' => Some(0x00),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+/// Encodes Ctrl and Alt (Meta) keystrokes into VT100/xterm byte sequences for nano, vim, bash, etc.
+/// Works identically across Windows, Linux, and macOS on both English and Russian keyboard layouts.
+fn encode_terminal_ctrl_or_alt(
+    physical_key: &PhysicalKey,
+    logical_key: &Key,
+    text: Option<&str>,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<String> {
+    if ctrl && alt {
+        // On Windows/Linux, AltGr sets Ctrl+Alt and produces printable characters in `text`.
+        if let Some(t) = text {
+            if !t.is_empty() && !t.chars().all(|c| c.is_control()) {
+                return Some(t.to_string());
+            }
+        }
+        return ctrl_byte_for_key(physical_key, logical_key).map(|b| format!("\x1b{}", b as char));
+    }
+    if ctrl {
+        return ctrl_byte_for_key(physical_key, logical_key).map(|b| String::from(b as char));
+    }
+    if alt {
+        let base_char = match physical_key {
+            PhysicalKey::Code(code) => physical_key_to_ascii(*code, shift),
+            _ => None,
+        }
+        .or_else(|| {
+            if let Key::Character(c) = logical_key {
+                let mut chars = c.chars();
+                let ch = chars.next()?;
+                if chars.next().is_none() && ch.is_ascii_graphic() {
+                    Some(ch)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        });
+        return base_char.map(|ch| format!("\x1b{ch}"));
+    }
+    None
+}
+
 impl ApplicationHandler for EvertySshApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -1415,8 +1860,12 @@ impl ApplicationHandler for EvertySshApp {
                         }
                     }
                 } else if self.state.is_mouse_selecting {
+                    if self.state.auto_scroll_selection(logical_x, logical_y, h) {
+                        self.state.last_auto_scroll = Instant::now();
+                        self.request_redraw();
+                    }
                     if let Some(pos) = self.state.pos_from_coords(logical_x, logical_y) {
-                        if let Some(sel) = &mut self.state.selection {
+                        if let Some(sel) = self.state.active_selection_mut() {
                             if sel.end != pos {
                                 sel.end = pos;
                                 self.request_redraw();
@@ -1504,22 +1953,18 @@ impl ApplicationHandler for EvertySshApp {
                                 // PuTTY style right-click:
                                 // If user clicked on existing selection, show Context Menu (Copy, Search in Google, Paste)
                                 // Otherwise, directly paste clipboard text into the terminal!
-                                let has_sel = self
-                                    .state
-                                    .selection
-                                    .as_ref()
-                                    .map_or(false, |s| !s.is_empty());
+                                let has_sel =
+                                    self.state.active_selection().is_some_and(|s| !s.is_empty());
                                 let clicked_on_sel = self
                                     .state
-                                    .selection
-                                    .as_ref()
-                                    .map_or(false, |s| s.contains(pos.col, pos.row));
+                                    .active_selection()
+                                    .is_some_and(|s| s.contains(pos.col, pos.row));
 
                                 if has_sel && clicked_on_sel {
                                     self.state.open_context_menu_at(logical_x, logical_y, w, h);
                                     self.request_redraw();
                                 } else {
-                                    self.state.selection = None;
+                                    self.state.clear_terminal_selection();
                                     self.state.context_menu = None;
                                     self.state.paste_clipboard_text();
                                     self.request_redraw();
@@ -1546,9 +1991,9 @@ impl ApplicationHandler for EvertySshApp {
                     }
                     if self.state.is_mouse_selecting {
                         self.state.is_mouse_selecting = false;
-                        if let Some(sel) = &self.state.selection {
+                        if let Some(sel) = self.state.active_selection() {
                             if sel.is_empty() {
-                                self.state.selection = None;
+                                self.state.clear_terminal_selection();
                             } else {
                                 // Auto-copy selected text (PuTTY behavior)
                                 self.state.copy_selection_to_clipboard();
@@ -1696,6 +2141,16 @@ impl ApplicationHandler for EvertySshApp {
                         } else if lines < 0 {
                             tab.terminal.scroll_down(lines.unsigned_abs() as usize * 3);
                         }
+                        if self.state.is_mouse_selecting {
+                            let cur_logical_y = self.cursor_pos.1 / scale_factor;
+                            if let Some(pos) =
+                                self.state.pos_from_coords(cur_logical_x, cur_logical_y)
+                            {
+                                if let Some(sel) = self.state.active_selection_mut() {
+                                    sel.end = pos;
+                                }
+                            }
+                        }
                     }
                     self.request_redraw();
                 }
@@ -1713,6 +2168,18 @@ impl ApplicationHandler for EvertySshApp {
             } => {
                 let shortcut = self.modifiers.control_key()
                     || (cfg!(target_os = "macos") && self.modifiers.super_key());
+                let in_terminal_only = !self.state.is_modal_open()
+                    && self.state.focused_input.is_none()
+                    && self.state.active_tab_is_terminal();
+                let in_alt_screen = in_terminal_only && self.state.active_tab_is_alt_screen();
+                // On macOS, Cmd (Super) controls app shortcuts so Ctrl stays 100% free for terminal/nano.
+                // On Windows/Linux, Ctrl controls app shortcuts except inside full-screen TUIs (alt_screen like nano/vim),
+                // where plain Ctrl+<key> goes directly to the TUI and Ctrl+Shift+<key> triggers app shortcuts.
+                let app_shortcut = if cfg!(target_os = "macos") {
+                    self.modifiers.super_key()
+                } else {
+                    self.modifiers.control_key()
+                };
                 // If App is Locked
                 if self.state.is_app_locked {
                     if shortcut
@@ -1776,8 +2243,10 @@ impl ApplicationHandler for EvertySshApp {
                 }
 
                 // Hotkeys
-                if shortcut && self.modifiers.alt_key() {
-                    // Ctrl+Alt+S (Split Screen Toggle)
+                let shift_mod = self.modifiers.shift_key();
+                let alt_mod = self.modifiers.alt_key();
+                if app_shortcut && alt_mod {
+                    // Ctrl+Alt+S / Cmd+Option+S (Split Screen Toggle)
                     if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1789,7 +2258,11 @@ impl ApplicationHandler for EvertySshApp {
                         self.request_redraw();
                         return;
                     }
-                } else if shortcut {
+                } else if app_shortcut && !alt_mod {
+                    // When inside a full-screen TUI (nano, vim, htop, mc) on Windows/Linux,
+                    // plain Ctrl+<key> (without Shift) must go straight to the PTY instead of app shortcuts.
+                    let tui_passthrough = in_alt_screen && !cfg!(target_os = "macos") && !shift_mod;
+
                     if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1797,9 +2270,11 @@ impl ApplicationHandler for EvertySshApp {
                         "v",
                         &["м", "М"],
                     ) {
-                        self.state.paste_clipboard_text();
-                        self.request_redraw();
-                        return;
+                        if !tui_passthrough {
+                            self.state.paste_clipboard_text();
+                            self.request_redraw();
+                            return;
+                        }
                     } else if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1808,11 +2283,18 @@ impl ApplicationHandler for EvertySshApp {
                         &["с", "С"],
                     ) {
                         let copied = self.state.copy_active_selection_or_terminal();
-                        if !copied && self.modifiers.control_key() && !self.state.is_modal_open() {
-                            self.state.send_to_active_terminal("\x03");
+                        if copied {
+                            self.request_redraw();
+                            return;
                         }
-                        self.request_redraw();
-                        return;
+                        if self.modifiers.control_key() && !self.state.is_modal_open() {
+                            self.state.send_to_active_terminal("\x03");
+                            self.request_redraw();
+                            return;
+                        }
+                        if cfg!(target_os = "macos") && self.modifiers.super_key() {
+                            return;
+                        }
                     } else if matches_shortcut(
                         &physical_key,
                         &logical_key,
@@ -1857,47 +2339,27 @@ impl ApplicationHandler for EvertySshApp {
                             self.request_redraw();
                             return;
                         }
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyD,
-                        "d",
-                        &["в", "В"],
-                    ) {
-                        if !self.state.is_modal_open() {
-                            self.state.send_to_active_terminal("\x04");
-                            self.request_redraw();
-                            return;
-                        }
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyL,
-                        "l",
-                        &["д", "Д"],
-                    ) {
-                        if !self.state.is_modal_open() {
-                            self.state.send_to_active_terminal("\x0c");
-                            self.request_redraw();
-                            return;
-                        }
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyN,
-                        "n",
-                        &["т", "Т"],
-                    ) {
+                    } else if !tui_passthrough
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyN,
+                            "n",
+                            &["т", "Т"],
+                        )
+                    {
                         self.state.open_add_host_dialog();
                         self.request_redraw();
                         return;
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyR,
-                        "r",
-                        &["к", "К"],
-                    ) {
+                    } else if !tui_passthrough
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyR,
+                            "r",
+                            &["к", "К"],
+                        )
+                    {
                         self.state.palette_open = !self.state.palette_open;
                         if self.state.palette_open {
                             self.state.refresh_command_search();
@@ -1906,29 +2368,33 @@ impl ApplicationHandler for EvertySshApp {
                         }
                         self.request_redraw();
                         return;
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyT,
-                        "t",
-                        &["е", "Е"],
-                    ) {
+                    } else if !tui_passthrough
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyT,
+                            "t",
+                            &["е", "Е"],
+                        )
+                    {
                         if let Some(host) = self.state.hosts_doc.hosts.first().cloned() {
                             self.state.connect_to_host(host);
                             self.request_redraw();
                         }
                         return;
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyW,
-                        "w",
-                        &["ц", "Ц"],
-                    ) {
+                    } else if !tui_passthrough
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyW,
+                            "w",
+                            &["ц", "Ц"],
+                        )
+                    {
                         self.state.close_active_tab();
                         self.request_redraw();
                         return;
-                    } else if self.modifiers.shift_key()
+                    } else if shift_mod
                         && matches_shortcut(
                             &physical_key,
                             &logical_key,
@@ -1940,13 +2406,15 @@ impl ApplicationHandler for EvertySshApp {
                         self.state.open_sftp_for_active_ssh_tab();
                         self.request_redraw();
                         return;
-                    } else if matches_shortcut(
-                        &physical_key,
-                        &logical_key,
-                        KeyCode::KeyF,
-                        "f",
-                        &["а", "А"],
-                    ) {
+                    } else if !tui_passthrough
+                        && matches_shortcut(
+                            &physical_key,
+                            &logical_key,
+                            KeyCode::KeyF,
+                            "f",
+                            &["а", "А"],
+                        )
+                    {
                         if self.state.active_file_manager().is_some() {
                             self.state.focused_input = Some(InputFieldId::FileFilter);
                             self.state.caret_visible = true;
@@ -2680,12 +3148,20 @@ impl ApplicationHandler for EvertySshApp {
 
                 match &logical_key {
                     Key::Named(NamedKey::Enter) => {
-                        self.state.handle_key_input("\r");
+                        if in_terminal_only && alt {
+                            self.state.send_to_active_terminal("\x1b\r");
+                        } else {
+                            self.state.handle_key_input("\r");
+                        }
                         self.request_redraw();
                     }
                     Key::Named(NamedKey::Backspace) => {
-                        self.state
-                            .handle_key_input(if ctrl { "\x17" } else { "\x08" });
+                        if in_terminal_only && alt {
+                            self.state.send_to_active_terminal("\x1b\x7f");
+                        } else {
+                            self.state
+                                .handle_key_input(if ctrl { "\x17" } else { "\x08" });
+                        }
                         self.request_redraw();
                     }
                     Key::Named(NamedKey::Tab) => {
@@ -2851,23 +3327,23 @@ impl ApplicationHandler for EvertySshApp {
                         self.request_redraw();
                     }
                     _ => {
+                        if in_terminal_only && (ctrl || alt) {
+                            if let Some(seq) = encode_terminal_ctrl_or_alt(
+                                &physical_key,
+                                &logical_key,
+                                text.as_deref(),
+                                ctrl,
+                                alt,
+                                shift,
+                            ) {
+                                self.state.send_to_active_terminal(&seq);
+                                self.request_redraw();
+                                return;
+                            }
+                        }
                         if let Some(txt) = text {
                             self.state.handle_key_input(txt.as_str());
                             self.request_redraw();
-                        } else if ctrl {
-                            if let Key::Character(c) = &logical_key {
-                                let lower = c.to_ascii_lowercase();
-                                if lower.len() == 1 {
-                                    let ch = lower.chars().next().unwrap();
-                                    if ch.is_ascii_lowercase() {
-                                        let ctrl_char = (ch as u8 - b'a' + 1) as char;
-                                        let mut s = String::new();
-                                        s.push(ctrl_char);
-                                        self.state.send_to_active_terminal(&s);
-                                        self.request_redraw();
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -2882,6 +3358,29 @@ impl ApplicationHandler for EvertySshApp {
         let events_polled = self.state.poll_events();
         if events_polled {
             need_redraw = true;
+        }
+
+        // Continuous edge auto-scroll when dragging mouse selection above/below terminal viewport
+        if self.state.is_mouse_selecting
+            && self.state.last_auto_scroll.elapsed() >= Duration::from_millis(45)
+        {
+            let scale_factor = self
+                .window
+                .as_ref()
+                .map(|w| w.scale_factor())
+                .unwrap_or(1.0);
+            let win_size = self
+                .window
+                .as_ref()
+                .map(|w| w.inner_size())
+                .unwrap_or(WinitPhysicalSize::new(1120, 720));
+            let logical_x = self.cursor_pos.0 / scale_factor;
+            let logical_y = self.cursor_pos.1 / scale_factor;
+            let h = (win_size.height as f64) / scale_factor;
+            if self.state.auto_scroll_selection(logical_x, logical_y, h) {
+                self.state.last_auto_scroll = Instant::now();
+                need_redraw = true;
+            }
         }
 
         if self.state.update_caret() {
@@ -2986,4 +3485,107 @@ fn main() {
         }
     };
     event_loop.run_app(&mut app).expect("Application run error");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+
+    #[test]
+    fn test_encode_nano_ctrl_shortcuts_en_and_ru() {
+        let cases: &[(KeyCode, &str, &str, u8)] = &[
+            (KeyCode::KeyG, "g", "п", 0x07),        // ^G Help
+            (KeyCode::KeyO, "o", "щ", 0x0f),        // ^O Write Out
+            (KeyCode::KeyX, "x", "ч", 0x18),        // ^X Exit
+            (KeyCode::KeyR, "r", "к", 0x12),        // ^R Read File
+            (KeyCode::KeyF, "f", "а", 0x06),        // ^F Where Is
+            (KeyCode::KeyK, "k", "л", 0x0b),        // ^K Cut
+            (KeyCode::KeyT, "t", "е", 0x14),        // ^T Execute
+            (KeyCode::KeyC, "c", "с", 0x03),        // ^C Location
+            (KeyCode::KeyU, "u", "г", 0x15),        // ^U Paste
+            (KeyCode::KeyJ, "j", "о", 0x0a),        // ^J Justify
+            (KeyCode::KeyB, "b", "и", 0x02),        // ^B Where Was
+            (KeyCode::KeyW, "w", "ц", 0x17),        // ^W Where Is
+            (KeyCode::Backslash, "\\", "\\", 0x1c), // ^\ Replace
+            (KeyCode::Slash, "/", ".", 0x1f),       // ^/ Go To Line
+        ];
+
+        for &(code, en, ru, expected) in cases {
+            let expected_str = String::from(expected as char);
+            // English layout (even when Windows delivers literal char in `text`)
+            let res_en = encode_terminal_ctrl_or_alt(
+                &PhysicalKey::Code(code),
+                &Key::Character(en.into()),
+                Some(en),
+                true,
+                false,
+                false,
+            );
+            assert_eq!(res_en, Some(expected_str.clone()), "EN Ctrl+{en}");
+
+            // Russian layout
+            let res_ru = encode_terminal_ctrl_or_alt(
+                &PhysicalKey::Code(code),
+                &Key::Character(ru.into()),
+                Some(ru),
+                true,
+                false,
+                false,
+            );
+            assert_eq!(res_ru, Some(expected_str), "RU Ctrl+{en}");
+        }
+
+        // ^Space -> NUL (0x00)
+        let res_space = encode_terminal_ctrl_or_alt(
+            &PhysicalKey::Code(KeyCode::Space),
+            &Key::Named(NamedKey::Space),
+            Some(" "),
+            true,
+            false,
+            false,
+        );
+        assert_eq!(res_space, Some(String::from('\0')));
+    }
+
+    #[test]
+    fn test_encode_nano_meta_alt_shortcuts() {
+        let cases: &[(KeyCode, &str, bool, &str)] = &[
+            (KeyCode::KeyU, "u", false, "\x1bu"),         // M-U Undo
+            (KeyCode::KeyE, "e", false, "\x1be"),         // M-E Redo
+            (KeyCode::KeyA, "a", false, "\x1ba"),         // M-A Set Mark
+            (KeyCode::Digit6, "6", false, "\x1b6"),       // M-6 Copy
+            (KeyCode::BracketRight, "]", false, "\x1b]"), // M-] To Bracket
+            (KeyCode::KeyB, "b", false, "\x1bb"),         // M-B Previous
+            (KeyCode::KeyF, "f", false, "\x1bf"),         // M-F Next
+            (KeyCode::KeyU, "г", false, "\x1bu"),         // M-U on RU layout
+            (KeyCode::Digit6, "^", true, "\x1b^"),        // M-^ (Alt+Shift+6)
+        ];
+
+        for &(code, logical, shift, expected) in cases {
+            let res = encode_terminal_ctrl_or_alt(
+                &PhysicalKey::Code(code),
+                &Key::Character(logical.into()),
+                None,
+                false,
+                true,
+                shift,
+            );
+            assert_eq!(res.as_deref(), Some(expected), "Alt+{code:?}");
+        }
+    }
+
+    #[test]
+    fn test_encode_windows_altgr_printable_passthrough() {
+        // AltGr on Windows/European keyboards sets ctrl=true, alt=true and delivers printable text
+        let res = encode_terminal_ctrl_or_alt(
+            &PhysicalKey::Code(KeyCode::KeyQ),
+            &Key::Character("@".into()),
+            Some("@"),
+            true,
+            true,
+            false,
+        );
+        assert_eq!(res.as_deref(), Some("@"));
+    }
 }

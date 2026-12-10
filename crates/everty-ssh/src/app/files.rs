@@ -836,6 +836,7 @@ impl AppState {
             host_config: Some(host.clone()),
         });
         self.active_tab = self.tabs.len() - 1;
+        self.cancel_active_drag();
         self.start_file_connection(host, session_id, effective_proto, existing_sftp_opener);
     }
 
@@ -1070,7 +1071,7 @@ impl AppState {
                 && t.handle.is_some()
                 && ((host_id.is_some() && t.host_id == host_id) || t.host_address == host_addr)
         }) {
-            self.active_tab = idx;
+            self.select_tab(idx);
             self.send_to_active_terminal(&cd_cmd);
             return;
         }

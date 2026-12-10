@@ -72,6 +72,7 @@ impl AppState {
             host_config: Some(host.clone()),
         });
         self.active_tab = self.tabs.len() - 1;
+        self.cancel_active_drag();
         self.start_connection(host, session_id);
     }
 
@@ -126,7 +127,8 @@ impl AppState {
         let Some(host) = tab.host_config.clone() else {
             return;
         };
-        let _ = self.db.record_session_end(&tab.id, "closed", None);
+        let old_id = tab.id.clone();
+        let _ = self.db.record_session_end(&old_id, "closed", None);
         tab.handle = None;
         tab.id = uuid::Uuid::new_v4().to_string();
         tab.status = "Connecting...".into();
@@ -134,6 +136,7 @@ impl AppState {
             let proto = fm.protocol;
             *fm = FileManagerState::new(proto);
             let id = tab.id.clone();
+            self.tab_selections.remove(&old_id);
             self.advance_host_key_prompt();
             self.start_file_connection(host, id, proto, None);
             return;
@@ -144,6 +147,8 @@ impl AppState {
             self.hosts_doc.settings.scrollback_lines,
         );
         let id = tab.id.clone();
+        self.tab_selections.remove(&old_id);
+        self.cancel_active_drag();
         self.advance_host_key_prompt();
         self.start_connection(host, id);
     }

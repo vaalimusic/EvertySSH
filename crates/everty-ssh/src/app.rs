@@ -1311,8 +1311,9 @@ pub struct AppState {
     pub split_vertical: bool,
 
     // Terminal Interaction
-    pub selection: Option<TerminalSelection>,
+    pub tab_selections: HashMap<String, TerminalSelection>,
     pub is_mouse_selecting: bool,
+    pub last_auto_scroll: std::time::Instant,
     pub context_menu: Option<ContextMenu>,
     pub is_dragging_scrollbar: bool,
     pub scrollbar_drag_start_y: f64,
@@ -1417,8 +1418,9 @@ impl AppState {
             search_state: TerminalSearchState::default(),
             split_tab: None,
             split_vertical: true,
-            selection: None,
+            tab_selections: HashMap::new(),
             is_mouse_selecting: false,
+            last_auto_scroll: std::time::Instant::now(),
             context_menu: None,
             is_dragging_scrollbar: false,
             scrollbar_drag_start_y: 0.0,
@@ -2485,15 +2487,15 @@ impl AppState {
                                     if item_idx < filtered.len() && card_y <= 58.0 {
                                         let real_idx = filtered[item_idx].0;
                                         if card_y >= 14.0 && card_y <= 42.0 {
-                                            if x >= sidebar_w - 34.0 && x <= sidebar_w - 10.0 {
+                                            if x >= sidebar_w - 42.0 && x <= sidebar_w - 18.0 {
                                                 new_hover = HoverTarget::HostDelete(real_idx);
-                                            } else if x >= sidebar_w - 62.0 && x < sidebar_w - 34.0
+                                            } else if x >= sidebar_w - 70.0 && x < sidebar_w - 42.0
                                             {
                                                 new_hover = HoverTarget::HostEdit(real_idx);
-                                            } else if x >= sidebar_w - 90.0 && x < sidebar_w - 62.0
+                                            } else if x >= sidebar_w - 98.0 && x < sidebar_w - 70.0
                                             {
                                                 new_hover = HoverTarget::HostDeployKey(real_idx);
-                                            } else if x >= sidebar_w - 118.0 && x < sidebar_w - 90.0
+                                            } else if x >= sidebar_w - 126.0 && x < sidebar_w - 98.0
                                             {
                                                 new_hover = HoverTarget::HostConnect(real_idx);
                                             } else {
@@ -2544,15 +2546,15 @@ impl AppState {
                                     let card_y = item_rel_y % 62.0;
                                     if item_idx < self.snippets.len() && card_y <= 56.0 {
                                         if card_y >= 14.0 && card_y <= 42.0 {
-                                            if x >= sidebar_w - 34.0 && x <= sidebar_w - 10.0 {
+                                            if x >= sidebar_w - 42.0 && x <= sidebar_w - 18.0 {
                                                 new_hover = HoverTarget::SnippetDelete(item_idx);
-                                            } else if x >= sidebar_w - 62.0 && x < sidebar_w - 34.0
+                                            } else if x >= sidebar_w - 70.0 && x < sidebar_w - 42.0
                                             {
                                                 new_hover = HoverTarget::SnippetEdit(item_idx);
-                                            } else if x >= sidebar_w - 90.0 && x < sidebar_w - 62.0
+                                            } else if x >= sidebar_w - 98.0 && x < sidebar_w - 70.0
                                             {
                                                 new_hover = HoverTarget::SnippetCopy(item_idx);
-                                            } else if x >= sidebar_w - 118.0 && x < sidebar_w - 90.0
+                                            } else if x >= sidebar_w - 126.0 && x < sidebar_w - 98.0
                                             {
                                                 new_hover = HoverTarget::SnippetRun(item_idx);
                                             } else {
@@ -3123,11 +3125,61 @@ impl AppState {
         (changed, cursor)
     }
 
-    pub fn pos_from_coords(&self, x: f64, y: f64) -> Option<TerminalPos> {
-        let is_connected = self
-            .tabs
+    pub fn selection_for_tab(&self, tab_id: &str) -> Option<&TerminalSelection> {
+        self.tab_selections.get(tab_id)
+    }
+
+    pub fn active_selection(&self) -> Option<&TerminalSelection> {
+        let tab = self.tabs.get(self.active_tab)?;
+        self.tab_selections.get(&tab.id)
+    }
+
+    pub fn active_selection_mut(&mut self) -> Option<&mut TerminalSelection> {
+        let tab_id = self.tabs.get(self.active_tab)?.id.clone();
+        self.tab_selections.get_mut(&tab_id)
+    }
+
+    pub fn set_active_selection(&mut self, sel: TerminalSelection) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            self.tab_selections.insert(tab.id.clone(), sel);
+        }
+    }
+
+    pub fn cancel_active_drag(&mut self) {
+        self.is_mouse_selecting = false;
+        self.context_menu = None;
+    }
+
+    pub fn clear_terminal_selection(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            let id = tab.id.clone();
+            self.tab_selections.remove(&id);
+        }
+        self.cancel_active_drag();
+    }
+
+    pub fn select_tab(&mut self, index: usize) {
+        if index < self.tabs.len() && self.active_tab != index {
+            self.active_tab = index;
+            self.cancel_active_drag();
+        }
+    }
+
+    pub fn active_tab_is_alt_screen(&self) -> bool {
+        self.tabs
             .get(self.active_tab)
-            .map_or(false, |t| t.handle.is_some());
+            .is_some_and(|t| t.file_manager.is_none() && t.terminal.is_alt_screen())
+    }
+
+    pub fn active_tab_is_terminal(&self) -> bool {
+        self.tabs
+            .get(self.active_tab)
+            .is_some_and(|t| t.file_manager.is_none())
+    }
+
+    pub fn pos_from_coords(&self, x: f64, y: f64) -> Option<TerminalPos> {
+        let active_tab = self.tabs.get(self.active_tab);
+        let is_connected = active_tab.is_some_and(|t| t.handle.is_some());
         let bar_h = if is_connected { 30.0 } else { 0.0 };
 
         let pad_x = self.sidebar_width + 10.0;
@@ -3145,37 +3197,82 @@ impl AppState {
             ((x - pad_x) / char_w).floor().max(0.0) as usize
         };
 
-        let row = if y < pad_y {
+        let visual_row = if y < pad_y {
             0
         } else {
             ((y - pad_y) / line_h).floor().max(0.0) as usize
         };
 
-        if self.is_mouse_selecting {
-            Some(TerminalPos {
-                col: col.min(self.terminal_cols.saturating_sub(1)),
-                row: row.min(self.terminal_rows.saturating_sub(1)),
-            })
-        } else if row < self.terminal_rows {
-            Some(TerminalPos {
-                col: col.min(self.terminal_cols.saturating_sub(1)),
-                row,
-            })
+        let max_row = self.terminal_rows.saturating_sub(1);
+        let clamped_visual = if self.is_mouse_selecting {
+            visual_row.min(max_row)
+        } else if visual_row < self.terminal_rows {
+            visual_row
         } else {
-            None
+            return None;
+        };
+
+        let abs_row = active_tab
+            .map(|t| t.terminal.visual_to_abs_row(clamped_visual))
+            .unwrap_or(clamped_visual);
+
+        Some(TerminalPos {
+            col: col.min(self.terminal_cols.saturating_sub(1)),
+            row: abs_row,
+        })
+    }
+
+    /// Auto-scrolls the terminal scrollback when dragging mouse selection above/below the viewport.
+    pub fn auto_scroll_selection(&mut self, logical_x: f64, logical_y: f64, win_h: f64) -> bool {
+        if !self.is_mouse_selecting {
+            return false;
         }
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            return false;
+        };
+        if tab.file_manager.is_some() || tab.terminal.is_alt_screen() {
+            return false;
+        }
+        let is_connected = tab.handle.is_some();
+        let bar_h = if is_connected { 30.0 } else { 0.0 };
+        let banner_h = if !is_connected { 46.0 } else { 0.0 };
+        let top_y = self.header_height + bar_h + 6.0;
+        let bottom_y = (win_h - self.footer_height - banner_h - 6.0).max(top_y + 18.0);
+
+        let scrolled = if logical_y < top_y {
+            let lines = (((top_y - logical_y) / 18.0).ceil() as usize).clamp(1, 6);
+            let before = tab.terminal.scroll_offset();
+            tab.terminal.scroll_up(lines);
+            tab.terminal.scroll_offset() != before
+        } else if logical_y > bottom_y {
+            let lines = (((logical_y - bottom_y) / 18.0).ceil() as usize).clamp(1, 6);
+            let before = tab.terminal.scroll_offset();
+            tab.terminal.scroll_down(lines);
+            tab.terminal.scroll_offset() != before
+        } else {
+            false
+        };
+
+        if scrolled {
+            if let Some(pos) = self.pos_from_coords(logical_x, logical_y) {
+                if let Some(sel) = self.active_selection_mut() {
+                    sel.end = pos;
+                }
+            }
+        }
+        scrolled
     }
 
     pub fn get_selected_text(&self) -> Option<String> {
-        let sel = self.selection.as_ref()?;
+        let tab = self.tabs.get(self.active_tab)?;
+        let sel = self.tab_selections.get(&tab.id)?;
         if sel.is_empty() {
             return None;
         }
-        let tab = self.tabs.get(self.active_tab)?;
         let (p1, p2) = sel.normalized();
         let text = tab
             .terminal
-            .get_text_range((p1.col, p1.row), (p2.col, p2.row));
+            .get_abs_text_range((p1.col, p1.row), (p2.col, p2.row));
         if text.trim().is_empty() {
             None
         } else {
@@ -4250,6 +4347,8 @@ impl AppState {
             if let Some(task) = self.pending_connections.remove(&removed.id) {
                 task.abort();
             }
+            self.tab_selections.remove(&removed.id);
+            self.cancel_active_drag();
             self.advance_host_key_prompt();
             let _ = self.db.record_session_end(&removed.id, "closed", None);
             if self.active_tab >= self.tabs.len() && !self.tabs.is_empty() {
@@ -5458,6 +5557,161 @@ mod tests {
         assert_eq!(
             app.add_host_modal.jump_host_id.as_deref(),
             Some("bastion-2")
+        );
+    }
+
+    #[test]
+    fn test_selection_anchored_across_scroll_and_autoscroll() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = AppState::new(rt.handle().clone()).unwrap();
+        app.terminal_cols = 80;
+        app.terminal_rows = 10;
+        let mut term = Terminal::new(80, 10, 200);
+        for i in 0..40 {
+            term.write_bytes(format!("line {i:02}\r\n").as_bytes());
+        }
+        app.tabs.push(SessionTab {
+            id: "tab-scroll".into(),
+            title: "srv1".into(),
+            host_address: "10.0.0.1".into(),
+            username: "root".into(),
+            status: "Connected".into(),
+            terminal: term,
+            handle: None,
+            file_manager: None,
+            host_id: None,
+            host_config: None,
+        });
+        app.active_tab = 0;
+
+        // Select visual row 2..3 at bottom (scroll_offset == 0)
+        let pad_x = app.sidebar_width + 10.0;
+        let pad_y = app.header_height + 6.0;
+        let start = app
+            .pos_from_coords(pad_x + 1.0, pad_y + 2.0 * TERMINAL_LINE_HEIGHT + 1.0)
+            .unwrap();
+        let end = app
+            .pos_from_coords(
+                pad_x + 7.0 * app.terminal_char_width,
+                pad_y + 3.0 * TERMINAL_LINE_HEIGHT + 1.0,
+            )
+            .unwrap();
+        app.set_active_selection(TerminalSelection { start, end });
+
+        let initial_text = app.get_selected_text().unwrap();
+        assert!(initial_text.contains("line "));
+
+        // Scroll history up by 15 lines: selection must remain anchored to the exact same text
+        app.tabs[0].terminal.scroll_up(15);
+        assert_eq!(app.tabs[0].terminal.scroll_offset(), 15);
+        let after_scroll_text = app.get_selected_text().unwrap();
+        assert_eq!(
+            initial_text, after_scroll_text,
+            "Selection must stay anchored to buffer lines when scrolling history"
+        );
+
+        // Now test drag-selecting upward past top edge of terminal viewport (auto-scroll)
+        app.tabs[0].terminal.scroll_to_bottom();
+        let anchor = app
+            .pos_from_coords(
+                pad_x + 7.0 * app.terminal_char_width,
+                pad_y + 8.0 * TERMINAL_LINE_HEIGHT,
+            )
+            .unwrap();
+        app.set_active_selection(TerminalSelection {
+            start: anchor,
+            end: anchor,
+        });
+        app.is_mouse_selecting = true;
+
+        // Drag above the viewport several times to scroll into scrollback
+        for _ in 0..8 {
+            assert!(app.auto_scroll_selection(pad_x + 1.0, pad_y - 36.0, 600.0));
+        }
+        assert!(app.tabs[0].terminal.scroll_offset() > 10);
+        let expanded = app.get_selected_text().unwrap();
+        let line_count = expanded.lines().count();
+        assert!(
+            line_count > 12,
+            "Expected multi-page selection spanning scrollback (>12 lines), got {line_count}"
+        );
+    }
+
+    #[test]
+    fn test_selection_preserved_and_isolated_per_tab() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut app = AppState::new(rt.handle().clone()).unwrap();
+
+        let mut term_a = Terminal::new(80, 10, 50);
+        term_a.write_bytes(b"server-alpha-output\r\n");
+        let mut term_b = Terminal::new(80, 10, 50);
+        term_b.write_bytes(b"server-beta-output\r\n");
+
+        app.tabs.push(SessionTab {
+            id: "tab-a".into(),
+            title: "Alpha".into(),
+            host_address: "10.0.0.1".into(),
+            username: "root".into(),
+            status: "Connected".into(),
+            terminal: term_a,
+            handle: None,
+            file_manager: None,
+            host_id: None,
+            host_config: None,
+        });
+        app.tabs.push(SessionTab {
+            id: "tab-b".into(),
+            title: "Beta".into(),
+            host_address: "10.0.0.2".into(),
+            username: "root".into(),
+            status: "Connected".into(),
+            terminal: term_b,
+            handle: None,
+            file_manager: None,
+            host_id: None,
+            host_config: None,
+        });
+        app.active_tab = 0;
+
+        // Select on tab A
+        app.set_active_selection(TerminalSelection {
+            start: TerminalPos { col: 0, row: 0 },
+            end: TerminalPos { col: 18, row: 0 },
+        });
+        assert_eq!(
+            app.get_selected_text().as_deref(),
+            Some("server-alpha-output")
+        );
+
+        // Switch to tab B: tab A's selection does not bleed into tab B
+        app.select_tab(1);
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.get_selected_text(), None);
+
+        // Make a separate selection on tab B
+        app.set_active_selection(TerminalSelection {
+            start: TerminalPos { col: 0, row: 0 },
+            end: TerminalPos { col: 17, row: 0 },
+        });
+        assert_eq!(
+            app.get_selected_text().as_deref(),
+            Some("server-beta-output")
+        );
+
+        // Return to tab A: tab A's original selection is still preserved!
+        app.select_tab(0);
+        assert_eq!(
+            app.get_selected_text().as_deref(),
+            Some("server-alpha-output")
+        );
+
+        // Clearing selection on tab A does not affect tab B
+        app.clear_terminal_selection();
+        assert_eq!(app.get_selected_text(), None);
+        app.select_tab(1);
+        assert_eq!(
+            app.get_selected_text().as_deref(),
+            Some("server-beta-output")
         );
     }
 }
